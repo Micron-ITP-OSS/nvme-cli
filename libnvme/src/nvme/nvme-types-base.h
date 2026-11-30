@@ -1094,25 +1094,58 @@ static const __u64 NVME_PMRMSC_CBA_MASK = 0xfffffffffffffull;
  * @NVME_FLBAS_LOWER_SHIFT:	Shift amount to get the format index least significant 4 bits
  * @NVME_FLBAS_META_EXT_SHIFT:	Shift amount to get the metadata transferred
  * @NVME_FLBAS_HIGHER_SHIFT:	Shift amount to get the format index most significant 2 bits
+ * @NVME_FLBAS_RSVD7_SHIFT:	Shift amount to get the Reserved
  * @NVME_FLBAS_LOWER_MASK:	Mask to get the format index least significant 4 bits
  * @NVME_FLBAS_META_EXT_MASK:	Mask to get the metadata transferred
  * @NVME_FLBAS_HIGHER_MASK:	Mask to get the format index most significant 2 bits
+ * @NVME_FLBAS_RSVD7_MASK:	Mask to get the Reserved
  */
 enum nvme_flbas {
 	NVME_FLBAS_LOWER_SHIFT		= 0,
 	NVME_FLBAS_META_EXT_SHIFT	= 4,
 	NVME_FLBAS_HIGHER_SHIFT		= 5,
+	NVME_FLBAS_RSVD7_SHIFT		= 7,
 	NVME_FLBAS_LOWER_MASK		= 0xf,
 	NVME_FLBAS_META_EXT_MASK	= 0x1,
 	NVME_FLBAS_HIGHER_MASK		= 0x3,
+	NVME_FLBAS_RSVD7_MASK		= 0x1,
 };
 
 #define NVME_FLBAS_LOWER(flbas)		NVME_GET(flbas, FLBAS_LOWER)
 #define NVME_FLBAS_META_EXT(flbas)	NVME_GET(flbas, FLBAS_META_EXT)
 #define NVME_FLBAS_HIGHER(flbas)	NVME_GET(flbas, FLBAS_HIGHER)
+#define NVME_FLBAS_RSVD7(flbas)		NVME_GET(flbas, FLBAS_RSVD7)
+
+/**
+ * enum nvme_mc - This field indicates the Metadata capabilities
+ * @NVME_MC_MTELBAS_SHIFT:	MTELBAS shift
+ * @NVME_MC_MTSBS_SHIFT:	MTSBS shift
+ * @NVME_MC_RSVD2_SHIFT:	Reserved shift
+ * @NVME_MC_MTELBAS_MASK:	MTELBAS mask
+ * @NVME_MC_MTSBS_MASK:		MTSBS mask
+ * @NVME_MC_RSVD2_MASK:		Reserved mask
+ */
+enum nvme_mc {
+	NVME_MC_MTELBAS_SHIFT	= 0,
+	NVME_MC_MTSBS_SHIFT	= 1,
+	NVME_MC_RSVD2_SHIFT	= 2,
+	NVME_MC_MTELBAS_MASK	= 0x1,
+	NVME_MC_MTSBS_MASK	= 0x1,
+	NVME_MC_RSVD2_MASK	= 0x3f,
+};
+
+#define NVME_MC_MTELBAS(mc)	NVME_GET(mc, MC_MTELBAS)
+#define NVME_MC_MTSBS(mc)	NVME_GET(mc, MC_MTSBS)
+#define NVME_MC_RSVD2(mc)	NVME_GET(mc, MC_RSVD2)
 
 /**
  * enum nvme_psd_flags - Possible flag values in nvme power state descriptor
+ * @NVME_PSD_FLAGS_MXPS_SHIFT: MXPS shift
+ * @NVME_PSD_FLAGS_NOPS_SHIFT: NOPS shift
+ * @NVME_PSD_FLAGS_RSVD2_SHIFT: Reserved shift
+ * @NVME_PSD_FLAGS_MXPS_MASK: MXPS mask
+ * @NVME_PSD_FLAGS_NOPS_MASK: NOPS mask
+ * @NVME_PSD_FLAGS_RSVD2_MASK: Reserved mask
  * @NVME_PSD_FLAGS_MXPS: Indicates the scale for the Maximum Power
  *			 field. If this bit is cleared, then the scale of the
  *			 Maximum Power field is in 0.01 Watts. If this bit is
@@ -1125,9 +1158,19 @@ enum nvme_flbas {
  *			 does not process I/O commands in this power state.
  */
 enum nvme_psd_flags {
-	NVME_PSD_FLAGS_MXPS		= 1 << 0,
-	NVME_PSD_FLAGS_NOPS		= 1 << 1,
+	NVME_PSD_FLAGS_MXPS_SHIFT	= 0,
+	NVME_PSD_FLAGS_NOPS_SHIFT	= 1,
+	NVME_PSD_FLAGS_RSVD2_SHIFT	= 2,
+	NVME_PSD_FLAGS_MXPS_MASK	= 0x1,
+	NVME_PSD_FLAGS_NOPS_MASK	= 0x1,
+	NVME_PSD_FLAGS_RSVD2_MASK	= 0x3f,
+	NVME_PSD_FLAGS_MXPS		= NVME_VAL(PSD_FLAGS_MXPS),
+	NVME_PSD_FLAGS_NOPS		= NVME_VAL(PSD_FLAGS_NOPS),
 };
+
+#define NVME_PSD_FLAGS_MXPS(flags)	NVME_GET(flags, PSD_FLAGS_MXPS)
+#define NVME_PSD_FLAGS_NOPS(flags)	NVME_GET(flags, PSD_FLAGS_NOPS)
+#define NVME_PSD_FLAGS_RSVD2(flags)	NVME_GET(flags, PSD_FLAGS_RSVD2)
 
 /**
  * enum nvme_psd_ps - Known values for &struct nvme_psd %ips and %aps. Use with
@@ -1152,15 +1195,21 @@ enum nvme_psd_ps {
  * @NVME_PSD_MBWS_1_GIB_S:   1 GiB/second scale
  * @NVME_PSD_MBWS_10_GIB_S:  10 GiB/second scale
  * @NVME_PSD_MBWS_100_GIB_S: 100 GiB/second scale
+ * @NVME_PSD_MBWS_SHIFT: MBWS shift
+ * @NVME_PSD_MBWS_MASK: MBWS mask
  */
 enum nvme_psd_mbws {
-	NVME_PSD_MBWS_1_MIB_S		= 0,
-	NVME_PSD_MBWS_10_MIB_S		= 1,
+	NVME_PSD_MBWS_1_MIB_S	= 0,
+	NVME_PSD_MBWS_10_MIB_S	= 1,
 	NVME_PSD_MBWS_100_MIB_S	= 2,
-	NVME_PSD_MBWS_1_GIB_S		= 3,
-	NVME_PSD_MBWS_10_GIB_S		= 4,
+	NVME_PSD_MBWS_1_GIB_S	= 3,
+	NVME_PSD_MBWS_10_GIB_S	= 4,
 	NVME_PSD_MBWS_100_GIB_S	= 5,
+	NVME_PSD_MBWS_SHIFT	= 0,
+	NVME_PSD_MBWS_MASK	= 0x7,
 };
+
+#define NVME_PSD_MBWS(mbws)	NVME_GET(mbws, PSD_MBWS)
 
 /**
  * enum nvme_power_measurement_type - Power measurement types.
@@ -1189,6 +1238,23 @@ enum nvme_power_measurement_action {
 };
 
 /**
+ * enum nvme_psd_apws - Specifies APW and APS
+ * @NVME_PSD_APW_SHIFT: APW shift
+ * @NVME_PSD_APS_SHIFT: APS shift
+ * @NVME_PSD_APW_MASK: APW mask
+ * @NVME_PSD_APS_MASK: APS mask
+ */
+enum nvme_psd_apws {
+	NVME_PSD_APW_SHIFT	= 0,
+	NVME_PSD_APS_SHIFT	= 6,
+	NVME_PSD_APW_MASK	= 0x7,
+	NVME_PSD_APS_MASK	= 0x3,
+};
+
+#define NVME_PSD_APW(apws)	NVME_GET(apws, PSD_APW)
+#define NVME_PSD_APS(apws)	NVME_GET(apws, PSD_APS)
+
+/**
  * nvme_psd_power_scale() - power scale occupies the upper 3 bits
  * @ps: power scale value
  *
@@ -1196,7 +1262,7 @@ enum nvme_power_measurement_action {
  */
 static inline unsigned int nvme_psd_power_scale(__u8 ps)
 {
-	return ps >> 6;
+	return NVME_PSD_APS(ps);
 }
 
 /**
@@ -1224,6 +1290,40 @@ enum nvme_psd_workload {
 	NVME_PSD_WORKLOAD_1	= 1,
 	NVME_PSD_WORKLOAD_2	= 2,
 };
+
+/**
+ * enum nvme_psd_epfr_fqv_ts - Specifies EPFRTS and FQVTS
+ * @NVME_PSD_EPFRTS_SHIFT: EPFRTS shift
+ * @NVME_PSD_FQVTS_SHIFT: FQVTS shift
+ * @NVME_PSD_EPFRTS_MASK: EPFRTS mask
+ * @NVME_PSD_FQVTS_MASK: FQVTS mask
+ */
+enum nvme_psd_epfr_fqv_ts {
+	NVME_PSD_EPFRTS_SHIFT	= 0,
+	NVME_PSD_FQVTS_SHIFT	= 4,
+	NVME_PSD_EPFRTS_MASK	= 0xf,
+	NVME_PSD_FQVTS_MASK	= 0xf,
+};
+
+#define NVME_PSD_EPFRTS(epfr_fqv_ts)	NVME_GET(epfr_fqv_ts, PSD_EPFRTS)
+#define NVME_PSD_FQVTS(epfr_fqv_ts)	NVME_GET(epfr_fqv_ts, PSD_FQVTS)
+
+/**
+ * enum nvme_psd_epfvts - Specifies EPFVTS
+ * @NVME_PSD_EPFVTS_SHIFT: EPFVTS shift
+ * @NVME_PSD_RSVD4_SHIFT: Reserved shift
+ * @NVME_PSD_EPFVTS_MASK: EPFVTS mask
+ * @NVME_PSD_RSVD4_MASK: Reserved mask
+ */
+enum nvme_psd_epfvts {
+	NVME_PSD_EPFVTS_SHIFT	= 0,
+	NVME_PSD_RSVD4_SHIFT	= 4,
+	NVME_PSD_EPFVTS_MASK	= 0xf,
+	NVME_PSD_RSVD4_MASK	= 0xf,
+};
+
+#define NVME_PSD_EPFVTS(epfvts)	NVME_GET(epfvts, PSD_EPFVTS)
+#define NVME_PSD_RSVD4(epfvts)	NVME_GET(epfvts, PSD_RSVD4)
 
 /**
  * struct nvme_id_psd - Power Management data structure
@@ -1552,7 +1652,7 @@ struct nvme_id_psd {
  *	       all namespaces with any supported namespace format for a Compare
  *	       and Write fused operation. This field is specified in logical
  *	       blocks and is a 0’s based value.
- * @ocfs:      Optional Copy Formats Supported, each bit n means controller
+ * @cdfs:      Optional Copy Formats Supported, each bit n means controller
  *	       supports Copy Format n.
  * @sgls:      SGL Support, see &enum nvme_id_ctrl_sgls
  * @mnan:      Maximum Number of Allowed Namespaces indicates the maximum
@@ -1742,7 +1842,7 @@ struct nvme_id_ctrl {
 	__u8			icsvscc;
 	__u8			nwpc;
 	__le16			acwu;
-	__le16			ocfs;
+	__le16			cdfs;
 	__le32			sgls;
 	__le32			mnan;
 	__u8			maxdna[16];
@@ -3544,39 +3644,39 @@ enum nvme_id_ctrl_nwpc {
 
 /**
  * enum nvme_id_ctrl_cdfs - Copy descriptor formats supported
- * @NVME_CTRL_CDFS_CDFS0S_SHIFT: CDFS0S shift
- * @NVME_CTRL_CDFS_CDFS1S_SHIFT: CDFS1S shift
- * @NVME_CTRL_CDFS_CDFS2S_SHIFT: CDFS2S shift
- * @NVME_CTRL_CDFS_CDFS3S_SHIFT: CDFS3S shift
- * @NVME_CTRL_CDFS_CDFS4S_SHIFT: CDFS4S shift
+ * @NVME_CTRL_CDFS_CDF0S_SHIFT: CDF0S shift
+ * @NVME_CTRL_CDFS_CDF1S_SHIFT: CDF1S shift
+ * @NVME_CTRL_CDFS_CDF2S_SHIFT: CDF2S shift
+ * @NVME_CTRL_CDFS_CDF3S_SHIFT: CDF3S shift
+ * @NVME_CTRL_CDFS_CDF4S_SHIFT: CDF4S shift
  * @NVME_CTRL_CDFS_RSVD5_SHIFT: Reserved shift
- * @NVME_CTRL_CDFS_CDFS0S_MASK: CDFS0S mask
- * @NVME_CTRL_CDFS_CDFS1S_MASK: CDFS1S mask
- * @NVME_CTRL_CDFS_CDFS2S_MASK: CDFS2S mask
- * @NVME_CTRL_CDFS_CDFS3S_MASK: CDFS3S mask
- * @NVME_CTRL_CDFS_CDFS4S_MASK: CDFS4S mask
+ * @NVME_CTRL_CDFS_CDF0S_MASK: CDF0S mask
+ * @NVME_CTRL_CDFS_CDF1S_MASK: CDF1S mask
+ * @NVME_CTRL_CDFS_CDF2S_MASK: CDF2S mask
+ * @NVME_CTRL_CDFS_CDF3S_MASK: CDF3S mask
+ * @NVME_CTRL_CDFS_CDF4S_MASK: CDF4S mask
  * @NVME_CTRL_CDFS_RSVD5_MASK: Reserved mask
  */
 enum nvme_id_ctrl_cdfs {
-	NVME_CTRL_CDFS_CDFS0S_SHIFT = 0,
-	NVME_CTRL_CDFS_CDFS1S_SHIFT = 1,
-	NVME_CTRL_CDFS_CDFS2S_SHIFT = 2,
-	NVME_CTRL_CDFS_CDFS3S_SHIFT = 3,
-	NVME_CTRL_CDFS_CDFS4S_SHIFT = 4,
+	NVME_CTRL_CDFS_CDF0S_SHIFT = 0,
+	NVME_CTRL_CDFS_CDF1S_SHIFT = 1,
+	NVME_CTRL_CDFS_CDF2S_SHIFT = 2,
+	NVME_CTRL_CDFS_CDF3S_SHIFT = 3,
+	NVME_CTRL_CDFS_CDF4S_SHIFT = 4,
 	NVME_CTRL_CDFS_RSVD5_SHIFT = 5,
-	NVME_CTRL_CDFS_CDFS0S_MASK = 0x1,
-	NVME_CTRL_CDFS_CDFS1S_MASK = 0x1,
-	NVME_CTRL_CDFS_CDFS2S_MASK = 0x1,
-	NVME_CTRL_CDFS_CDFS3S_MASK = 0x1,
-	NVME_CTRL_CDFS_CDFS4S_MASK = 0x1,
+	NVME_CTRL_CDFS_CDF0S_MASK = 0x1,
+	NVME_CTRL_CDFS_CDF1S_MASK = 0x1,
+	NVME_CTRL_CDFS_CDF2S_MASK = 0x1,
+	NVME_CTRL_CDFS_CDF3S_MASK = 0x1,
+	NVME_CTRL_CDFS_CDF4S_MASK = 0x1,
 	NVME_CTRL_CDFS_RSVD5_MASK = 0x7ff,
 };
 
-#define NVME_CTRL_CDFS_CDFS0S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDFS0S)
-#define NVME_CTRL_CDFS_CDFS1S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDFS1S)
-#define NVME_CTRL_CDFS_CDFS2S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDFS2S)
-#define NVME_CTRL_CDFS_CDFS3S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDFS3S)
-#define NVME_CTRL_CDFS_CDFS4S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDFS4S)
+#define NVME_CTRL_CDFS_CDF0S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDF0S)
+#define NVME_CTRL_CDFS_CDF1S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDF1S)
+#define NVME_CTRL_CDFS_CDF2S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDF2S)
+#define NVME_CTRL_CDFS_CDF3S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDF3S)
+#define NVME_CTRL_CDFS_CDF4S(cdfs) NVME_GET(cdfs, CTRL_CDFS_CDF4S)
 #define NVME_CTRL_CDFS_RSVD5(cdfs) NVME_GET(cdfs, CTRL_CDFS_RSVD5)
 
 /**
@@ -3666,47 +3766,79 @@ enum nvme_id_ctrl_sgls {
  *					from the &struct nvme_id_ctrl.trattr field.
  * @NVME_CTRL_TRATTR_MRTLL_SHIFT:	Shift amount to get the Memory Range Tracking Length Limit
  *					from the &struct nvme_id_ctrl.trattr field.
+ * @NVME_CTRL_TRATTR_RSVD3_SHIFT:	Shift amount to get the Reserved
  * @NVME_CTRL_TRATTR_THMCS_MASK:	Mask to get the Track Host Memory Changes Support
  *					from the &struct nvme_id_ctrl.trattr field.
  * @NVME_CTRL_TRATTR_TUDCS_MASK:	Mask to get the Track User Data Changes Support
  *					from the &struct nvme_id_ctrl.trattr field.
  * @NVME_CTRL_TRATTR_MRTLL_MASK:	Mask to get the Memory Range Tracking Length Limit
  *					from the &struct nvme_id_ctrl.trattr field.
+ * @NVME_CTRL_TRATTR_RSVD3_MASK:	Mask to get the Reserved
  */
 enum nvme_id_ctrl_trattr {
 	NVME_CTRL_TRATTR_THMCS_SHIFT	= 0,
 	NVME_CTRL_TRATTR_TUDCS_SHIFT	= 1,
 	NVME_CTRL_TRATTR_MRTLL_SHIFT	= 2,
+	NVME_CTRL_TRATTR_RSVD3_SHIFT	= 3,
 	NVME_CTRL_TRATTR_THMCS_MASK	= 0x1,
 	NVME_CTRL_TRATTR_TUDCS_MASK	= 0x1,
 	NVME_CTRL_TRATTR_MRTLL_MASK	= 0x1,
+	NVME_CTRL_TRATTR_RSVD3_MASK	= 0x1f,
 };
 
 #define NVME_CTRL_TRATTR_THMCS(trattr)	NVME_GET(trattr, CTRL_TRATTR_THMCS)
 #define NVME_CTRL_TRATTR_TUDCS(trattr)	NVME_GET(trattr, CTRL_TRATTR_TUDCS)
 #define NVME_CTRL_TRATTR_MRTLL(trattr)	NVME_GET(trattr, CTRL_TRATTR_MRTLL)
+#define NVME_CTRL_TRATTR_RSVD3(trattr)	NVME_GET(trattr, CTRL_TRATTR_RSVD3)
 
 /**
  * enum nvme_id_ctrl_fcatt - This field indicates attributes of the controller
  *			     that are specific to NVMe over Fabrics.
+ * @NVME_CTRL_FCATT_DCMS_SHIFT: DCMS shift
+ * @NVME_CTRL_FCATT_NZNSETIDS_SHIFT: NZNSETIDS shift
+ * @NVME_CTRL_FCATT_RSVD2_SHIFT: Reserved shift
+ * @NVME_CTRL_FCATT_DCMS_MASK: DCMS mask
+ * @NVME_CTRL_FCATT_NZNSETIDS_MASK: NZNSETIDS mask
+ * @NVME_CTRL_FCATT_RSVD2_MASK: Reserved mask
  * @NVME_CTRL_FCATT_DYNAMIC: If cleared, then the NVM subsystem uses a dynamic
  *			     controller model. If set, then the NVM subsystem
  *			     uses a static controller model.
  */
 enum nvme_id_ctrl_fcatt {
-	NVME_CTRL_FCATT_DYNAMIC			= 1 << 0,
+	NVME_CTRL_FCATT_DCMS_SHIFT		= 0,
+	NVME_CTRL_FCATT_NZNSETIDS_SHIFT		= 1,
+	NVME_CTRL_FCATT_RSVD2_SHIFT		= 2,
+	NVME_CTRL_FCATT_DCMS_MASK		= 0x1,
+	NVME_CTRL_FCATT_NZNSETIDS_MASK		= 0x1,
+	NVME_CTRL_FCATT_RSVD2_MASK		= 0x3f,
+	NVME_CTRL_FCATT_DYNAMIC			= NVME_VAL(CTRL_FCATT_DCMS),
 };
+
+#define NVME_CTRL_FCATT_DCMS(fcatt)	 NVME_GET(fcatt, CTRL_FCATT_DCMS)
+#define NVME_CTRL_FCATT_NZNSETIDS(fcatt) NVME_GET(fcatt, CTRL_FCATT_NZNSETIDS)
+#define NVME_CTRL_FCATT_RSVD2(fcatt)	 NVME_GET(fcatt, CTRL_FCATT_RSVD2)
 
 /**
  * enum nvme_id_ctrl_ofcs - Indicate whether the controller supports optional
  *			    fabric commands.
+ * @NVME_CTRL_OFCS_DCS_SHIFT:  DCS shift
+ * @NVME_CTRL_OFCS_RSVD1_SHIFT:Reserved shift
+ * @NVME_CTRL_OFCS_DCS_MASK:   DCS mask
+ * @NVME_CTRL_OFCS_RSVD1_MASK: Reserved mask
  * @NVME_CTRL_OFCS_DISCONNECT: If set, then the controller supports the
  *			       Disconnect command and deletion of individual
  *			       I/O Queues.
  */
 enum nvme_id_ctrl_ofcs {
-	NVME_CTRL_OFCS_DISCONNECT		= 1 << 0,
+	NVME_CTRL_OFCS_DCS_SHIFT		= 0,
+	NVME_CTRL_OFCS_RSVD1_SHIFT		= 1,
+	NVME_CTRL_OFCS_DCS_MASK			= 0x1,
+	NVME_CTRL_OFCS_RSVD1_MASK		= 0x7fff,
+	NVME_CTRL_OFCS_DISCONNECT		= NVME_VAL(CTRL_OFCS_DCS),
 };
+
+#define NVME_CTRL_OFCS_DCS(ofcs)	NVME_GET(ofcs, CTRL_OFCS_DCS)
+#define NVME_CTRL_OFCS_RSVD1(ofcs)	NVME_GET(ofcs, CTRL_OFCS_RSVD1)
 
 /**
  * struct nvme_lbaf - LBA Format Data Structure
@@ -3937,6 +4069,8 @@ struct nvme_id_ns {
  * @NVME_NS_FEAT_OPTRPERF: If set, indicates that the NPRG, NPRA, and NORS
  *			   fields are defined for this namespace and should be
  *			   used by the host for I/O optimization.
+ * @NVME_NS_NSFEAT_OPTPERF_NPDG: If set NPDG supported
+ * @NVME_NS_NSFEAT_OPTPERF_LARGE: If set NPDGL and NPDAL supported
  */
 enum nvme_id_nsfeat {
 	NVME_NS_NSFEAT_THINP_SHIFT	= 0,
@@ -3960,6 +4094,8 @@ enum nvme_id_nsfeat {
 	NVME_NS_FEAT_IO_OPT		= NVME_VAL(NS_NSFEAT_OPTPERF),
 	NVME_NS_FEAT_MAM		= NVME_VAL(NS_NSFEAT_MAM),
 	NVME_NS_FEAT_OPTRPERF		= NVME_VAL(NS_NSFEAT_OPTRPERF),
+	NVME_NS_NSFEAT_OPTPERF_NPDG	= 0x1,
+	NVME_NS_NSFEAT_OPTPERF_LARGE	= 0x2,
 };
 
 #define NVME_NS_NSFEAT_THINP(nsfeat)	NVME_GET(nsfeat, NS_NSFEAT_THINP)
@@ -3969,6 +4105,11 @@ enum nvme_id_nsfeat {
 #define NVME_NS_NSFEAT_OPTPERF(nsfeat)	NVME_GET(nsfeat, NS_NSFEAT_OPTPERF)
 #define NVME_NS_NSFEAT_MAM(nsfeat)	NVME_GET(nsfeat, NS_NSFEAT_MAM)
 #define NVME_NS_NSFEAT_OPTRPERF(nsfeat)	NVME_GET(nsfeat, NS_NSFEAT_OPTRPERF)
+
+#define NVME_NS_NSFEAT_OPTPERF_NPDG(nsfeat) \
+	(NVME_NS_NSFEAT_OPTRPERF(nsfeat) & NVME_NS_NSFEAT_OPTPERF_NPDG)
+#define NVME_NS_NSFEAT_OPTPERF_LARGE(nsfeat) \
+	(NVME_NS_NSFEAT_OPTRPERF(nsfeat) & NVME_NS_NSFEAT_OPTPERF_LARGE)
 
 /**
  * enum nvme_id_ns_flbas - This field indicates the LBA data size & metadata
@@ -4080,11 +4221,13 @@ enum nvme_id_ns_dpc {
  * @NVME_NS_DPS_PI_TYPE3: Protection information is enabled, Type 3
  * @NVME_NS_DPS_PI_SHIFT: Protection information type shift
  * @NVME_NS_DPS_PI_MASK:  Mask to get the value of the PI type
+ * @NVME_NS_DPS_PI_FIRST_SHIFT: Protection information in first bytes shift
+ * @NVME_NS_DPS_PI_FIRST_MASK: Protection information in first bytes mask
+ * @NVME_NS_DPS_RSVD4_SHIFT: Reserved shift
+ * @NVME_NS_DPS_RSVD4_MASK: Reserved mask
  * @NVME_NS_DPS_PI_FIRST: If set, indicates that the protection information, if
  *			  enabled, is transferred as the first eight bytes of
  *			  metadata.
- * @NVME_NS_DPS_PI_FIRST_SHIFT: Protection information in first bytes shift
- * @NVME_NS_DPS_PI_FIRST_MASK: Protection information in first bytes mask
  */
 enum nvme_id_ns_dps {
 	NVME_NS_DPS_PI_NONE		= 0,
@@ -4095,21 +4238,40 @@ enum nvme_id_ns_dps {
 	NVME_NS_DPS_PI_MASK		= 0x7,
 	NVME_NS_DPS_PI_FIRST_SHIFT	= 3,
 	NVME_NS_DPS_PI_FIRST_MASK	= 0x1,
+	NVME_NS_DPS_RSVD4_SHIFT		= 4,
+	NVME_NS_DPS_RSVD4_MASK		= 0xf,
 	NVME_NS_DPS_PI_FIRST		= NVME_VAL(NS_DPS_PI_FIRST),
 };
 
 #define NVME_NS_DPS_PI(dps)		NVME_GET(dps, NS_DPS_PI)
 #define NVME_NS_DPS_PI_FIRST(dps)	NVME_GET(dps, NS_DPS_PI_FIRST)
+#define NVME_NS_DPS_RSVD4(dps)		NVME_GET(dps, NS_DPS_RSVD4)
 
 /**
  * enum nvme_id_ns_nmic - This field specifies multi-path I/O and namespace
  *			  sharing capabilities of the namespace.
+ * @NVME_NS_NMIC_SHRNS_SHIFT: SHRNS shift
+ * @NVME_NS_NMIC_DISNS_SHIFT: DISNS shift
+ * @NVME_NS_NMIC_RSVD2_SHIFT: Reserved shift
+ * @NVME_NS_NMIC_SHRNS_MASK: SHRNS mask
+ * @NVME_NS_NMIC_DISNS_MASK: DISNS mask
+ * @NVME_NS_NMIC_RSVD2_MASK: RSVD2 mask
  * @NVME_NS_NMIC_SHARED: If set, then the namespace may be attached to two or
  *			 more controllers in the NVM subsystem concurrently
  */
 enum nvme_id_ns_nmic {
-	NVME_NS_NMIC_SHARED		= 1 << 0,
+	NVME_NS_NMIC_SHRNS_SHIFT	= 0,
+	NVME_NS_NMIC_DISNS_SHIFT	= 1,
+	NVME_NS_NMIC_RSVD2_SHIFT	= 2,
+	NVME_NS_NMIC_SHRNS_MASK		= 0x1,
+	NVME_NS_NMIC_DISNS_MASK		= 0x1,
+	NVME_NS_NMIC_RSVD2_MASK		= 0x3f,
+	NVME_NS_NMIC_SHARED		= NVME_VAL(NS_NMIC_SHRNS),
 };
+
+#define NVME_NS_NMIC_SHRNS(nmic)	NVME_GET(nmic, NS_NMIC_SHRNS)
+#define NVME_NS_NMIC_DISNS(nmic)	NVME_GET(nmic, NS_NMIC_DISNS)
+#define NVME_NS_NMIC_RSVD2(nmic)	NVME_GET(nmic, NS_NMIC_RSVD2)
 
 /**
  * enum nvme_id_ns_rescap - This field indicates the reservation capabilities
@@ -4187,19 +4349,38 @@ enum nvme_id_ns_rescap {
  * enum nvme_nd_ns_fpi - If a format operation is in progress, this field
  *			 indicates the percentage of the namespace that remains
  *			 to be formatted.
+ * @NVME_NS_FPI_RFNVM_SHIFT: RFNVM shift
+ * @NVME_NS_FPI_FPIS_SHIFT: FPIS shift
+ * @NVME_NS_FPI_RFNVM_MASK: RFNVM mask
+ * @NVME_NS_FPI_FPIS_MASK: FPIS mask
  * @NVME_NS_FPI_REMAINING: Mask to get the format percent remaining value
  * @NVME_NS_FPI_SUPPORTED: If set, indicates that the namespace supports the
  *			   Format Progress Indicator defined for the field.
  */
 enum nvme_nd_ns_fpi {
-	NVME_NS_FPI_REMAINING		= 0x7f << 0,
-	NVME_NS_FPI_SUPPORTED		= 1 << 7,
+	NVME_NS_FPI_RFNVM_SHIFT	= 0,
+	NVME_NS_FPI_FPIS_SHIFT	= 7,
+	NVME_NS_FPI_RFNVM_MASK	= 0x7f,
+	NVME_NS_FPI_FPIS_MASK	= 0x1,
+	NVME_NS_FPI_REMAINING	= NVME_VAL(NS_FPI_RFNVM),
+	NVME_NS_FPI_SUPPORTED	= NVME_VAL(NS_FPI_FPIS),
 };
+
+#define NVME_NS_FPI_RFNVM(fpi)	NVME_GET(fpi, NS_FPI_RFNVM)
+#define NVME_NS_FPI_FPIS(fpi)	NVME_GET(fpi, NS_FPI_FPIS)
 
 /**
  * enum nvme_id_ns_dlfeat - This field indicates information about features
  *			    that affect deallocating logical blocks for this
  *			    namespace.
+ * @NVME_NS_DLFEAT_DRB_SHIFT:	 DRB shift
+ * @NVME_NS_DLFEAT_WZDS_SHIFT:	 WADS shift
+ * @NVME_NS_DLFEAT_GDS_SHIFT:	 GDS shift
+ * @NVME_NS_DLFEAT_RSVD5_SHIFT:	 Reserved shift
+ * @NVME_NS_DLFEAT_DRB_MASK:	 DRB mask
+ * @NVME_NS_DLFEAT_WZDS_MASK:	 WZDS mask,
+ * @NVME_NS_DLFEAT_GDS_MASK:	 GDS mask
+ * @NVME_NS_DLFEAT_RSVD5_MASK:	 Reserved mask
  * @NVME_NS_DLFEAT_RB:		 Mask to get the value of the read behavior
  * @NVME_NS_DLFEAT_RB_NR:	 Read behvaior is not reported
  * @NVME_NS_DLFEAT_RB_ALL_0S:	 A deallocated logical block returns all bytes
@@ -4216,13 +4397,48 @@ enum nvme_nd_ns_fpi {
  *				 block and its metadata
  */
 enum nvme_id_ns_dlfeat {
-	NVME_NS_DLFEAT_RB		= 7 << 0,
+	NVME_NS_DLFEAT_DRB_SHIFT	= 0,
+	NVME_NS_DLFEAT_WZDS_SHIFT	= 3,
+	NVME_NS_DLFEAT_GDS_SHIFT	= 4,
+	NVME_NS_DLFEAT_RSVD5_SHIFT	= 5,
+	NVME_NS_DLFEAT_DRB_MASK		= 0x7,
+	NVME_NS_DLFEAT_WZDS_MASK	= 0x1,
+	NVME_NS_DLFEAT_GDS_MASK		= 0x1,
+	NVME_NS_DLFEAT_RSVD5_MASK	= 0x7,
+	NVME_NS_DLFEAT_RB		= NVME_VAL(NS_DLFEAT_DRB),
 	NVME_NS_DLFEAT_RB_NR		= 0,
 	NVME_NS_DLFEAT_RB_ALL_0S	= 1,
 	NVME_NS_DLFEAT_RB_ALL_FS	= 2,
-	NVME_NS_DLFEAT_WRITE_ZEROES	= 1 << 3,
-	NVME_NS_DLFEAT_CRC_GUARD	= 1 << 4,
+	NVME_NS_DLFEAT_WRITE_ZEROES	= NVME_VAL(NS_DLFEAT_WZDS),
+	NVME_NS_DLFEAT_CRC_GUARD	= NVME_VAL(NS_DLFEAT_GDS),
 };
+
+#define NVME_NS_DLFEAT_DRB(dlfeat)	NVME_GET(dlfeat, NS_DLFEAT_DRB)
+#define NVME_NS_DLFEAT_WZDS(dlfeat)	NVME_GET(dlfeat, NS_DLFEAT_WZDS)
+#define NVME_NS_DLFEAT_GDS(dlfeat)	NVME_GET(dlfeat, NS_DLFEAT_GDS)
+#define NVME_NS_DLFEAT_RSVD5(dlfeat)	NVME_GET(dlfeat, NS_DLFEAT_RSVD5)
+
+/**
+ * enum nvme_id_ns_nstat - Namespace Status
+ * @NVME_NS_NSTAT_NRDY_SHIFT:	NRDY shift
+ * @NVME_NS_NSTAT_IOI_SHIFT:	IOI shift
+ * @NVME_NS_NSTAT_RSVD3_SHIFT:	Reserved shift
+ * @NVME_NS_NSTAT_NRDY_MASK:	NRDY mask
+ * @NVME_NS_NSTAT_IOI_MASK:	IOI mask
+ * @NVME_NS_NSTAT_RSVD3_MASK:	Reserved mask
+ */
+enum nvme_id_ns_nstat {
+	NVME_NS_NSTAT_NRDY_SHIFT	= 0,
+	NVME_NS_NSTAT_IOI_SHIFT		= 1,
+	NVME_NS_NSTAT_RSVD3_SHIFT	= 3,
+	NVME_NS_NSTAT_NRDY_MASK		= 0x1,
+	NVME_NS_NSTAT_IOI_MASK		= 0x3,
+	NVME_NS_NSTAT_RSVD3_MASK	= 0x1f,
+};
+
+#define NVME_NS_NSTAT_NRDY(nstat)	NVME_GET(nstat, NS_NSTAT_NRDY)
+#define NVME_NS_NSTAT_IOI(nstat)	NVME_GET(nstat, NS_NSTAT_IOI)
+#define NVME_NS_NSTAT_RSVD3(nstat)	NVME_GET(nstat, NS_NSTAT_RSVD3)
 
 /**
  * enum nvme_id_ns_kpios - Key Per I/O Status
@@ -4234,26 +4450,42 @@ enum nvme_id_ns_dlfeat {
  *					in Namespace from the &struct nvme_id_ns.kpios field.
  * @NVME_NS_KPIOS_KPIOSNS_MASK:	Mask to get Key Per I/O Supported in Namespace
  *					from the &struct nvme_id_ns.kpios field.
+ * @NVME_NS_KPIOS_RSVD2_SHIFT:		Shift amount to get Reserved
+ * @NVME_NS_KPIOS_RSVD2_MASK:		Mask to get Reserved
  */
 enum nvme_id_ns_kpios {
 	NVME_NS_KPIOS_KPIOENS_SHIFT	= 0,
 	NVME_NS_KPIOS_KPIOENS_MASK	= 0x1,
 	NVME_NS_KPIOS_KPIOSNS_SHIFT	= 1,
 	NVME_NS_KPIOS_KPIOSNS_MASK	= 0x1,
+	NVME_NS_KPIOS_RSVD2_SHIFT	= 2,
+	NVME_NS_KPIOS_RSVD2_MASK	= 0x3f,
 };
 
 #define NVME_NS_KPIOS_KPIOENS(kpios)	NVME_GET(kpios, NS_KPIOS_KPIOENS)
 #define NVME_NS_KPIOS_KPIOSNS(kpios)	NVME_GET(kpios, NS_KPIOS_KPIOSNS)
+#define NVME_NS_KPIOS_RSVD2(kpios)	NVME_GET(kpios, NS_KPIOS_RSVD2)
 
 /**
  * enum nvme_id_ns_attr - Specifies attributes of the namespace.
+ * @NVME_NS_NSATTR_CWP_SHIFT: CWP shift
+ * @NVME_NS_NSATTR_RSVD1_SHIFT: Reserved shift
+ * @NVME_NS_NSATTR_CWP_MASK: CWP mask
+ * @NVME_NS_NSATTR_RSVD1_MASK: Reserved mask
  * @NVME_NS_NSATTR_WRITE_PROTECTED: If set, then the namespace is currently
  *				    write protected and all write access to the
  *				    namespace shall fail.
  */
 enum nvme_id_ns_attr {
-	NVME_NS_NSATTR_WRITE_PROTECTED	= 1 << 0
+	NVME_NS_NSATTR_CWP_SHIFT	= 0,
+	NVME_NS_NSATTR_RSVD1_SHIFT	= 1,
+	NVME_NS_NSATTR_CWP_MASK		= 0x1,
+	NVME_NS_NSATTR_RSVD1_MASK	= 0x7f,
+	NVME_NS_NSATTR_WRITE_PROTECTED	= NVME_VAL(NS_NSATTR_CWP),
 };
+
+#define NVME_NS_NSATTR_CWP(nsattr)	NVME_GET(nsattr, NS_NSATTR_CWP)
+#define NVME_NS_NSATTR_RSVD1(nsattr)	NVME_GET(nsattr, NS_NSATTR_RSVD1)
 
 /**
  * struct nvme_ns_id_desc - Namespace identifier type descriptor
@@ -4646,14 +4878,19 @@ enum nvme_id_ctrl_nvm_kpiocap {
  * enum nvme_id_ctrl_nvm_aocs - Admin Optional Command Support
  * @NVME_ID_CTRL_NVM_AOCS_RALBAS_SHIFT:	Shift amount to get Reporting
  *						Allocated LBA Supported (RALBAS)
+ * @NVME_ID_CTRL_NVM_AOCS_RSVD1_SHIFT:	Shift amount to get Reserved
  * @NVME_ID_CTRL_NVM_AOCS_RALBAS_MASK:	Mask to get RALBAS
+ * @NVME_ID_CTRL_NVM_AOCS_RSVD1_MASK:	Mask to get Reserved
  */
 enum nvme_id_ctrl_nvm_aocs {
 	NVME_ID_CTRL_NVM_AOCS_RALBAS_SHIFT	= 0,
+	NVME_ID_CTRL_NVM_AOCS_RSVD1_SHIFT	= 1,
 	NVME_ID_CTRL_NVM_AOCS_RALBAS_MASK	= 0x1,
+	NVME_ID_CTRL_NVM_AOCS_RSVD1_MASK	= 0x7fff,
 };
 
 #define NVME_ID_CTRL_NVM_AOCS_RALBAS(aocs)	NVME_GET(aocs, ID_CTRL_NVM_AOCS_RALBAS)
+#define NVME_ID_CTRL_NVM_AOCS_RSVD1(aocs) NVME_GET(aocs, ID_CTRL_NVM_AOCS_RSVD1)
 
 /**
  * struct nvme_id_ctrl_nvm - I/O Command Set Specific Identify Controller data structure
@@ -4757,6 +4994,24 @@ struct nvme_primary_ctrl_cap {
 };
 
 /**
+ * enum nvme_secondary_ctrl_scs - Secondary Controller State
+ * @NVME_SECONDARY_CTRL_SCS_OLS_SHIFT:		OLS shift
+ * @NVME_SECONDARY_CTRL_SCS_RSVD1_SHIFT:	Reserved shift
+ * @NVME_SECONDARY_CTRL_SCS_OLS_MASK:		OLS mask
+ * @NVME_SECONDARY_CTRL_SCS_RSVD1_MASK:		Reserved mask
+ */
+enum nvme_secondary_ctrl_scs {
+	NVME_SECONDARY_CTRL_SCS_OLS_SHIFT	= 0,
+	NVME_SECONDARY_CTRL_SCS_RSVD1_SHIFT	= 1,
+	NVME_SECONDARY_CTRL_SCS_OLS_MASK	= 0x1,
+	NVME_SECONDARY_CTRL_SCS_RSVD1_MASK	= 0x7f,
+};
+
+#define NVME_SECONDARY_CTRL_SCS_OLS(scs) NVME_GET(scs, SECONDARY_CTRL_SCS_OLS)
+#define NVME_SECONDARY_CTRL_SCS_RSVD1(scs) \
+	NVME_GET(scs, SECONDARY_CTRL_SCS_RSVD1)
+
+/**
  * struct nvme_secondary_ctrl -	 Secondary Controller Entry
  * @scid:	Secondary Controller Identifier
  * @pcid:	Primary Controller Identifier
@@ -4847,6 +5102,68 @@ struct nvme_id_endurance_group_list {
 struct nvme_supported_log_pages {
 	__le32	lid_support[NVME_LOG_SUPPORTED_LOG_PAGES_MAX];
 };
+
+/**
+ * enum nvme_log_lids - LID supported and effects data structure
+ * @NVME_LOG_LIDS_LSUPP_SHIFT:	LSUPP shift
+ * @NVME_LOG_LIDS_IOS_SHIFT:	IOS shift
+ * @NVME_LOG_LIDS_LIDSP_SHIFT:	LIDSP shift
+ * @NVME_LOG_LIDS_LSUPP_MASK:	LSUPP mask
+ * @NVME_LOG_LIDS_IOS_MASK:	IOS mask
+ * @NVME_LOG_LIDS_LIDSP_MASK:	LIDSP mask
+ */
+enum nvme_log_lids {
+	NVME_LOG_LIDS_LSUPP_SHIFT	= 0,
+	NVME_LOG_LIDS_IOS_SHIFT		= 1,
+	NVME_LOG_LIDS_LIDSP_SHIFT	= 16,
+	NVME_LOG_LIDS_LSUPP_MASK	= 0x1,
+	NVME_LOG_LIDS_IOS_MASK		= 0x1,
+	NVME_LOG_LIDS_LIDSP_MASK	= 0xffff,
+};
+
+#define NVME_LOG_LIDS_LSUPP(lids)	NVME_GET(lids, LOG_LIDS_LSUPP)
+#define NVME_LOG_LIDS_IOS(lids)		NVME_GET(lids, LOG_LIDS_IOS)
+#define NVME_LOG_LIDS_LIDSP(lids)	NVME_GET(lids, LOG_LIDS_LIDSP)
+
+/**
+ * enum nvme_log_lids_lidsp - LID specific parameter
+ * @NVME_LOG_LIDS_LIDSP_MCDAS_SHIFT:		MCDAS shift
+ * @NVME_LOG_LIDS_LIDSP_ECRH_SHIFT:		ECRH shift
+ * @NVME_LOG_LIDS_LIDSP_EXTDLPES_SHIFT:		EXTDLPES shift
+ * @NVME_LOG_LIDS_LIDSP_PLEOS_SHIFT:		PLEOS shift
+ * @NVME_LOG_LIDS_LIDSP_ALLSUBES_SHIFT:		ALLSUBES shift
+ * @NVME_LOG_LIDS_LIDSP_ALLHOSTES_SHIFT:	ALLHOSTES shift
+ * @NVME_LOG_LIDS_LIDSP_MCDAS_MASK:		MCDAS mask
+ * @NVME_LOG_LIDS_LIDSP_ECRH_MASK:		ECRH mask
+ * @NVME_LOG_LIDS_LIDSP_EXTDLPES_MASK:		EXTDLPES mask
+ * @NVME_LOG_LIDS_LIDSP_PLEOS_MASK:		PLEOS mask
+ * @NVME_LOG_LIDS_LIDSP_ALLSUBES_MASK:		ALLSUBES mask
+ * @NVME_LOG_LIDS_LIDSP_ALLHOSTES_MASK:		ALLHOSTES mask
+ */
+enum nvme_log_lids_lidsp {
+	NVME_LOG_LIDS_LIDSP_MCDAS_SHIFT		= 0,
+	NVME_LOG_LIDS_LIDSP_ECRH_SHIFT		= 0,
+	NVME_LOG_LIDS_LIDSP_EXTDLPES_SHIFT	= 0,
+	NVME_LOG_LIDS_LIDSP_PLEOS_SHIFT		= 1,
+	NVME_LOG_LIDS_LIDSP_ALLSUBES_SHIFT	= 2,
+	NVME_LOG_LIDS_LIDSP_ALLHOSTES_SHIFT	= 0,
+	NVME_LOG_LIDS_LIDSP_MCDAS_MASK		= 0x1,
+	NVME_LOG_LIDS_LIDSP_ECRH_MASK		= 0x1,
+	NVME_LOG_LIDS_LIDSP_EXTDLPES_MASK	= 0x1,
+	NVME_LOG_LIDS_LIDSP_PLEOS_MASK		= 0x1,
+	NVME_LOG_LIDS_LIDSP_ALLSUBES_MASK	= 0x1,
+	NVME_LOG_LIDS_LIDSP_ALLHOSTES_MASK	= 0,
+};
+
+#define NVME_LOG_LIDS_LIDSP_MCDAS(lidsp) NVME_GET(lidsp, LOG_LIDS_LIDSP_MCDAS)
+#define NVME_LOG_LIDS_LIDSP_ECRH(lidsp)  NVME_GET(lidsp, LOG_LIDS_LIDSP_ECRH)
+#define NVME_LOG_LIDS_LIDSP_EXTDLPES(lidsp) \
+	NVME_GET(lidsp, LOG_LIDS_LIDSP_EXTDLPES)
+#define NVME_LOG_LIDS_LIDSP_PLEOS(lidsp) NVME_GET(lidsp, LOG_LIDS_LIDSP_PLEOS)
+#define NVME_LOG_LIDS_LIDSP_ALLSUBES(lidsp) \
+	NVME_GET(lidsp, LOG_LIDS_LIDSP_ALLSUBES)
+#define NVME_LOG_LIDS_LIDSP_ALLHOSTES(lidsp) \
+	NVME_GET(lidsp, LOG_LIDS_LIDSP_ALLHOSTES)
 
 /**
  * struct nvme_error_log_page - Error Information Log Entry (Log Identifier 01h)
@@ -5289,14 +5606,42 @@ enum nvme_smart_egcw {
 
 /**
  * enum nvme_smart_infw - Informative Warning
+ * @NVME_SMART_INFW_VLTHW_SHIFT: VLTHW shift
+ * @NVME_SMART_INFW_VLTHW_MASK: VLTHW mask
  * @NVME_SMART_INFW_VLTHW: Voltage Log Threshold Warning: if set, then the
  *			   Overvoltage Valid (OVV) bit or the Undervoltage
  *			   Valid (UVV) bit in the Voltage Measurement log
  *			   page is set to '1'.
  */
 enum nvme_smart_infw {
-	NVME_SMART_INFW_VLTHW		= 1 << 0,
+	NVME_SMART_INFW_VLTHW_SHIFT	= 0,
+	NVME_SMART_INFW_VLTHW_MASK	= 0x1,
+	NVME_SMART_INFW_VLTHW		= NVME_VAL(SMART_INFW_VLTHW),
 };
+
+#define NVME_SMART_INFW_VLTHW(infw)	NVME_GET(infw, SMART_INFW_VLTHW)
+
+/**
+ * enum nvme_smart_ipm - Interval power measurement
+ * @NVME_SMART_IPM_IPMV_SHIFT:	IPMV shift
+ * @NVME_SMART_IPM_IPMS_SHIFT:	IPMS shift
+ * @NVME_SMART_IPM_PMT_SHIFT:	PMT shift
+ * @NVME_SMART_IPM_IPMV_MASK:	IPMV mask
+ * @NVME_SMART_IPM_IPMS_MASK:	IPMS mask
+ * @NVME_SMART_IPM_PMT_MASK:	PMT mask
+ */
+enum nvme_smart_ipm {
+	NVME_SMART_IPM_IPMV_SHIFT	= 0,
+	NVME_SMART_IPM_IPMS_SHIFT	= 16,
+	NVME_SMART_IPM_PMT_SHIFT	= 20,
+	NVME_SMART_IPM_IPMV_MASK	= 0xffff,
+	NVME_SMART_IPM_IPMS_MASK	= 0x3,
+	NVME_SMART_IPM_PMT_MASK		= 0xf,
+};
+
+#define NVME_SMART_IPM_IPMV(ipm)	NVME_GET(ipm, SMART_IPM_IPMV)
+#define NVME_SMART_IPM_IPMS(ipm)	NVME_GET(ipm, SMART_IPM_IPMS)
+#define NVME_SMART_IPM_PMT(ipm)		NVME_GET(ipm, SMART_IPM_PMT)
 
 /**
  * enum nvme_voltage_sensor - Voltage Sensors
@@ -5704,7 +6049,7 @@ struct nvme_st_result {
  * @NVME_ST_RESULT_ABORTED_UNKNOWN:  Operation was aborted for unknown reason.
  * @NVME_ST_RESULT_ABORTED_SANITIZE: Operation was aborted due to a sanitize operation.
  * @NVME_ST_RESULT_NOT_USED:	     Entry not used (does not contain a test result).
- * @NVME_ST_RESULT_SHIFT: Device self-test result shift
+ * @NVME_ST_RESULT_SHIFT:	     Device self-test result shift
  * @NVME_ST_RESULT_MASK:	     Mask to get the status result value from
  *				     the &struct nvme_st_result.dsts field.
  */
@@ -5797,6 +6142,18 @@ enum nvme_st_valid_diag_info {
 	NVME_ST_VALID_DIAG_INFO_SCT		= 1 << 2,
 	NVME_ST_VALID_DIAG_INFO_SC		= 1 << 3,
 };
+
+/**
+ * enum nvme_st_result_stct - Status code type
+ * @NVME_ST_RESULT_STCT_ASTCI_SHIFT:	ASTCI shift
+ * @NVME_ST_RESULT_STCT_ASTCI_MASK:	ASTCI mask
+ */
+enum nvme_st_result_stct {
+	NVME_ST_RESULT_STCT_ASTCI_SHIFT	= 0,
+	NVME_ST_RESULT_STCT_ASTCI_MASK	= 0x7,
+};
+
+#define NVME_ST_RESULT_STCT_ASTCI(stct)	NVME_VAL(stct, ST_RESULT_STCT_ASTCI)
 
 /**
  * struct nvme_self_test_log - Device Self-test (Log Identifier 06h)
@@ -7783,6 +8140,23 @@ struct nvme_power_histogram_desc {
 };
 
 /**
+ * enum nvme_power_phd_phblt - Power histogram bin lower threshold
+ * @NVME_POWER_PHD_PHBLT_PWRV_SHIFT:	PWRV shift
+ * @NVME_POWER_PHD_PHBLT_PWRS_SHIFT:	PWRS shift
+ * @NVME_POWER_PHD_PHBLT_PWRV_MASK:	PWRV mask
+ * @NVME_POWER_PHD_PHBLT_PWRS_MASK:	PWRS mask
+ */
+enum nvme_power_phd_phblt {
+	NVME_POWER_PHD_PHBLT_PWRV_SHIFT	= 0,
+	NVME_POWER_PHD_PHBLT_PWRS_SHIFT	= 16,
+	NVME_POWER_PHD_PHBLT_PWRV_MASK	= 0xffff,
+	NVME_POWER_PHD_PHBLT_PWRS_MASK	= 0x3,
+};
+
+#define NVME_POWER_PHD_PHBLT_PWRV(phblt) NVME_GET(phblt, POWER_PHD_PHBLT_PWRV)
+#define NVME_POWER_PHD_PHBLT_PWRS(phblt) NVME_GET(phblt, POWER_PHD_PHBLT_PWRS)
+
+/**
  * struct nvme_timestamp - Timestamp - Data Structure for Get Features
  * @timestamp:	Timestamp value based on origin and synch field
  * @attr:	Attribute
@@ -7877,7 +8251,6 @@ enum nvme_timestamp_attr {
 	NVME_TIMESTAMP_ATTR_TO_MASK	= 0x7,
 };
 
-
 /**
  * struct nvme_power_meas_log - Power Measurement Log Page (Log Identifier 25h)
  * @ver:	Version. Shall be cleared to %0h.
@@ -7942,6 +8315,39 @@ struct nvme_power_meas_log {
 	struct nvme_power_histogram_desc descs[];
 };
 
+/**
+ * enum nvme_power_meas_aipwr - Average interval power
+ * @NVME_POWER_MEAS_AIPWRV_SHIFT:	AIPWRV shift
+ * @NVME_POWER_MEAS_AIPWRS_SHIFT:	AIPWRS shift
+ * @NVME_POWER_MEAS_AIPWRV_MASK:	AIPWRV mask
+ * @NVME_POWER_MEAS_AIPWRS_MASK:	AIPWRS mask
+ */
+enum nvme_power_meas_aipwr {
+	NVME_POWER_MEAS_AIPWRV_SHIFT	= 0,
+	NVME_POWER_MEAS_AIPWRS_SHIFT	= 16,
+	NVME_POWER_MEAS_AIPWRV_MASK	= 0xffff,
+	NVME_POWER_MEAS_AIPWRS_MASK	= 0x3,
+};
+
+#define NVME_POWER_MEAS_AIPWRV(aipwr)	NVME_GET(aipwr, POWER_MEAS_AIPWRV)
+#define NVME_POWER_MEAS_AIPWRS(aipwr)	NVME_GET(aipwr, POWER_MEAS_AIPWRS)
+
+/**
+ * enum nvme_power_meas_mipwr - Maximum interval power
+ * @NVME_POWER_MEAS_MIPWRV_SHIFT:	MIPWRV shift
+ * @NVME_POWER_MEAS_MIPWRS_SHIFT:	MIPWRS shift
+ * @NVME_POWER_MEAS_MIPWRV_MASK:	MIPWRV mask
+ * @NVME_POWER_MEAS_MIPWRS_MASK:	MIPWRS mask
+ */
+enum nvme_power_meas_mipwr {
+	NVME_POWER_MEAS_MIPWRV_SHIFT	= 0,
+	NVME_POWER_MEAS_MIPWRS_SHIFT	= 16,
+	NVME_POWER_MEAS_MIPWRV_MASK	= 0xffff,
+	NVME_POWER_MEAS_MIPWRS_MASK	= 0x3,
+};
+
+#define NVME_POWER_MEAS_MIPWRV(mipwr)	NVME_GET(mipwr, POWER_MEAS_MIPWRV)
+#define NVME_POWER_MEAS_MIPWRS(mipwr)	NVME_GET(mipwr, POWER_MEAS_MIPWRS)
 
 /**
  * enum nvme_lba_status_lbars - LBA Range Status (LBARS), used with the
@@ -10398,6 +10804,28 @@ enum nvme_admin_opcode {
 enum nvme_abort_cqe_dw0 {
 	NVME_ABORT_CQE_DW0_IANP	= 1 << 0,
 };
+
+/**
+ * enum nvme_async_event_cqe_dw0 - AER command – CQ entry Dword 0
+ * @NVME_ASYNC_EVENT_CQE_DW0_AET_SHIFT: AET shift
+ * @NVME_ASYNC_EVENT_CQE_DW0_AEI_SHIFT: AEI shift
+ * @NVME_ASYNC_EVENT_CQE_DW0_LID_SHIFT: LID shift
+ * @NVME_ASYNC_EVENT_CQE_DW0_AET_MASK: AET mask
+ * @NVME_ASYNC_EVENT_CQE_DW0_AEI_MASK: AEI mask
+ * @NVME_ASYNC_EVENT_CQE_DW0_LID_MASK: LID mask
+ */
+enum nvme_async_event_cqe_dw0 {
+	NVME_ASYNC_EVENT_CQE_DW0_AET_SHIFT	= 0,
+	NVME_ASYNC_EVENT_CQE_DW0_AEI_SHIFT	= 8,
+	NVME_ASYNC_EVENT_CQE_DW0_LID_SHIFT	= 16,
+	NVME_ASYNC_EVENT_CQE_DW0_AET_MASK	= 0x7,
+	NVME_ASYNC_EVENT_CQE_DW0_AEI_MASK	= 0xff,
+	NVME_ASYNC_EVENT_CQE_DW0_LID_MASK	= 0xff,
+};
+
+#define NVME_ASYNC_EVENT_CQE_DW0_AET(dw0) NVME_GET(dw0, ASYNC_EVENT_CQE_DW0_AET)
+#define NVME_ASYNC_EVENT_CQE_DW0_AEI(dw0) NVME_GET(dw0, ASYNC_EVENT_CQE_DW0_AEI)
+#define NVME_ASYNC_EVENT_CQE_DW0_LID(dw0) NVME_GET(dw0, ASYNC_EVENT_CQE_DW0_LID)
 
 /**
  * enum nvme_identify_cns -			Identify - CNS Values
