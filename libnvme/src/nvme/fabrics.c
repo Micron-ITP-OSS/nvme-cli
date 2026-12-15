@@ -2098,7 +2098,7 @@ __shr_public int libnvmf_add_ctrl(struct libnvme_host *h, struct libnvme_ctrl *c
 {
 	struct libnvme_subsystem *s;
 	__cleanup_free char *argstr = NULL;
-	int ret;
+	int instance, ret;
 
 	/* Are duplicate connections allowed on existing controller */
 	if (libnvme_ctrl_get_name(c) && !c->cfg.duplicate_connect)
@@ -2133,15 +2133,24 @@ __shr_public int libnvmf_add_ctrl(struct libnvme_host *h, struct libnvme_ctrl *c
 	if (ret)
 		return ret;
 
-	ret = __nvmf_add_ctrl(h->ctx, argstr);
-	if (ret < 0)
-		return ret;
+	instance = __nvmf_add_ctrl(h->ctx, argstr);
+	if (instance < 0)
+		return instance;
 
-	libnvme_msg(h->ctx, LIBNVME_LOG_INFO, "nvme%d: %s connected\n", ret,
-		 libnvme_ctrl_get_subsysnqn(c));
-	libnvmf_vendor_apply_connected(h->ctx, ret,
+	ret = libnvme_init_ctrl(h, c, instance);
+	if (ret == -ENVME_CONNECT_RETRYING) {
+		libnvme_msg(h->ctx, LIBNVME_LOG_INFO,
+			    "nvme%d: %s connect not complete, kernel retrying\n",
+			    instance, libnvme_ctrl_get_subsysnqn(c));
+		return ret;
+	}
+
+	libnvme_msg(h->ctx, LIBNVME_LOG_INFO, "nvme%d: %s connected\n",
+		    instance, libnvme_ctrl_get_subsysnqn(c));
+	libnvmf_vendor_apply_connected(h->ctx, instance,
 				       ctrl_loss_tmo_for(h->ctx, c));
-	return libnvme_init_ctrl(h, c, ret);
+
+	return ret;
 }
 
 __shr_public int libnvmf_connect_ctrl(struct libnvme_ctrl *c)
@@ -4650,6 +4659,37 @@ __shr_public int libnvmf_discover(struct libnvme_global_ctx *ctx,
 	return err;
 }
 
+/*
+ * Kernel-level race: something else connected between our scan and the
+ * connect ioctl. Report the controller that won.
+ */
+static void connect_race_lost(struct libnvme_global_ctx *ctx,
+		struct libnvmf_context *fctx, struct libnvme_host *h,
+		int devid_fd, bool *written)
+{
+	struct libnvme_ctrl *winner;
+
+	if (libnvme_scan_topology(ctx, NULL, NULL) == 0) {
+		winner = lookup_ctrl(h, &fctx->ctrl_params);
+		if (winner) {
+			int instance = ctrl_instance(winner);
+
+			write_devid_file(fctx, devid_fd, winner, written);
+			if (instance >= 0)
+				registry_update_on_connect(ctx, instance,
+							   false);
+		}
+	}
+
+	if (fctx->hooks.already_connected)
+		fctx->hooks.already_connected(fctx, h,
+			fctx->ctrl_params.subsysnqn,
+			fctx->ctrl_params.transport,
+			fctx->ctrl_params.traddr,
+			fctx->ctrl_params.trsvcid,
+			fctx->hooks.user_data);
+}
+
 static int connect_ctrl(struct libnvme_global_ctx *ctx,
 		struct libnvmf_context *fctx, int devid_fd, bool *written)
 {
@@ -4687,49 +4727,29 @@ static int connect_ctrl(struct libnvme_global_ctx *ctx,
 		return err;
 
 	err = libnvme_add_ctrl(fctx, h, c);
-	if (err) {
-		/*
-		 * Kernel-level race: something else connected between our
-		 * scan and this ioctl. @c is our own unconnected draft, not
-		 * the winner.
-		 */
-		if (err == -ENVME_CONNECT_ALREADY) {
-			if (libnvme_scan_topology(ctx, NULL, NULL) == 0) {
-				struct libnvme_ctrl *winner;
-
-				winner = lookup_ctrl(h, &fctx->ctrl_params);
-				if (winner) {
-					int instance = ctrl_instance(winner);
-
-					write_devid_file(fctx, devid_fd,
-							 winner, written);
-					if (instance >= 0)
-						registry_update_on_connect(ctx,
-							instance, false);
-				}
-			}
-
-			if (fctx->hooks.already_connected)
-				fctx->hooks.already_connected(fctx, h,
-					fctx->ctrl_params.subsysnqn,
-					fctx->ctrl_params.transport,
-					fctx->ctrl_params.traddr,
-					fctx->ctrl_params.trsvcid,
-					fctx->hooks.user_data);
-		} else if (err != -ENVME_CONNECT_DRY_RUN) {
-			libnvme_msg(ctx, LIBNVME_LOG_ERR, "could not add new controller: %s\n",
-				libnvme_strerror(-err));
-		}
-
-		libnvme_free_ctrl(c);
-		return err;
+	switch (err) {
+	case 0:
+		write_devid_file(fctx, devid_fd, c, written);
+		if (fctx->hooks.connected)
+			fctx->hooks.connected(fctx, c, fctx->hooks.user_data);
+		return 0;
+	case -ENVME_CONNECT_RETRYING:
+		write_devid_file(fctx, devid_fd, c, written);
+		break;
+	case -ENVME_CONNECT_ALREADY:
+		connect_race_lost(ctx, fctx, h, devid_fd, written);
+		break;
+	case -ENVME_CONNECT_DRY_RUN:
+		break;
+	default:
+		libnvme_msg(ctx, LIBNVME_LOG_ERR,
+			    "could not add new controller: %s\n",
+			    libnvme_strerror(-err));
+		break;
 	}
 
-	write_devid_file(fctx, devid_fd, c, written);
-	if (fctx->hooks.connected)
-		fctx->hooks.connected(fctx, c, fctx->hooks.user_data);
-
-	return 0;
+	libnvme_free_ctrl(c);
+	return err;
 }
 
 __shr_public int libnvmf_connect(

@@ -73,7 +73,7 @@
 
 /* Plugin version major_number.minor_number.patch */
 static const char *__version_major = "3";
-static const char *__version_minor = "0";
+static const char *__version_minor = "1";
 static const char *__version_patch = "0";
 
 /* --option of the commands which enable, disable or show a feature */
@@ -3545,29 +3545,30 @@ struct micron_common_log_header  {
 };
 
 /* helper function to retrieve logs with specific offset and max chunk size */
-int nvme_get_log_lpo(struct libnvme_transport_handle *hdl, __u8 log_id, __u32 lpo, __u32 chunk,
-		     __u32 data_len, void *data)
+static int nvme_get_log_lpo(struct libnvme_transport_handle *hdl,
+			    __u8 log_id, __u32 lpo, __u32 chunk,
+			    __u32 data_len, void *data)
 {
-	__u32 offset = lpo, xfer_len = data_len;
 	struct libnvme_passthru_cmd cmd;
+	__u32 done = 0, xfer_len;
 	void *ptr = data;
 	int ret = 0;
 
-	/* divide data into multiple chunks */
-	do {
-		xfer_len = data_len - offset;
+	/* divide data into multiple chunks, each read at lpo + bytes done */
+	while (done < data_len) {
+		xfer_len = data_len - done;
 		if (xfer_len > chunk)
 			xfer_len = chunk;
 
 		nvme_init_get_log(&cmd, NVME_NSID_ALL, log_id, NVME_CSI_NVM,
 				  ptr, xfer_len);
-		nvme_init_get_log_lpo(&cmd, lpo);
+		nvme_init_get_log_lpo(&cmd, (__u64)lpo + done);
 		ret = libnvme_get_log(hdl, &cmd, false, xfer_len);
 		if (ret)
 			return ret;
-		offset += xfer_len;
+		done += xfer_len;
 		ptr += xfer_len;
-	} while (offset < data_len);
+	}
 	return ret;
 }
 
@@ -3586,7 +3587,7 @@ static int get_common_log(struct libnvme_transport_handle *hdl, uint8_t id, uint
 		return ret;
 	}
 
-	if (hdr.id != id || !hdr.log_size || !hdr.max_size ||
+	if (hdr.id != id || hdr.log_size < sizeof(hdr) || !hdr.max_size ||
 		hdr.write_pointer < sizeof(hdr)) {
 		nvme_show_error(
 			"invalid log data for LOG: 0x%X, id: 0x%X, size: %u, max: %u, wp: %u, flags: %u, np: %u\n"
@@ -3629,6 +3630,12 @@ static int get_common_log(struct libnvme_transport_handle *hdl, uint8_t id, uint
 		 * hdr.log_size > hdr.max_size; also ignore over-written log data; we
 		 * also ignore collisions for now
 		 */
+		if (hdr.write_pointer > hdr.max_size) {
+			nvme_show_error(
+				"invalid write pointer for LOG: 0x%X, wp: %u, max: %u",
+				id, hdr.write_pointer, hdr.max_size);
+			return 1;
+		}
 		buffer = (uint8_t *)libnvme_alloc(hdr.max_size + sizeof(hdr));
 		if (!buffer) {
 			nvme_show_error("malloc of %zu bytes failed for log: 0x%X",
