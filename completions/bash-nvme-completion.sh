@@ -3782,7 +3782,7 @@ plugin_ocp_opts () {
 			valopts+=" --namespace-id -n --output-format -o --output-format-version --sel -s --set-options --timeout"
 
 			_nvme_opt_vals "--namespace-id -n" "all -1" \
-			               "--output-format -o" "normal json binary" \
+			               "--output-format -o" "normal json" \
 			               "--output-format-version" "1 2" \
 			               "--sel -s" "0 1 2 3 current default saved supported" \
 			               "--timeout" "infinite -1"
@@ -3804,7 +3804,7 @@ plugin_ocp_opts () {
 
 			_nvme_opt_vals "--output-format -o" "normal json binary" \
 			               "--output-format-version" "1 2" \
-			               "--telemetry-type -t" "host controller host0 host1" \
+			               "--telemetry-type -t" "host controller latency-monitor host0 host1" \
 			               "--timeout" "infinite -1"
 			_nvme_opt_files "--output-file -f" "--string-log -s" "--telemetry-log -l"
 			;;
@@ -3866,8 +3866,8 @@ plugin_ocp_opts () {
 			;;
 
 		"set-latency-monitor-feature")
-			opts+=" --active_bucket_timer_threshold= -t --active_latency_config= -f --active_latency_minimum_window= -w --active_threshold_a= -a --active_threshold_b= -b --active_threshold_c= -c --active_threshold_d= -d --debug_log_trigger_enable= -r --discard_debug_log= -l --dry-run --latency_monitor_feature_enable= -e --no-ioctl-probing --no-retries --output-format= -o --output-format-version= --quiet --set-options= --timeout= --verbose -v"
-			valopts+=" --active_bucket_timer_threshold -t --active_latency_config -f --active_latency_minimum_window -w --active_threshold_a -a --active_threshold_b -b --active_threshold_c -c --active_threshold_d -d --debug_log_trigger_enable -r --discard_debug_log -l --latency_monitor_feature_enable -e --output-format -o --output-format-version --set-options --timeout"
+			opts+=" --active_bucket_timer_threshold= -t --active_latency_config= -f --active_latency_minimum_window= -w --active_threshold_a= -a --active_threshold_b= -b --active_threshold_c= -c --active_threshold_d= -d --debug_log_trigger_enable= -r --discard_debug_log= -l --dry-run --full_human_readable_config= -F --latency_monitor_feature_enable= -e --no-ioctl-probing --no-retries --output-format= -o --output-format-version= --part_human_readable_config= -p --quiet --set-options= --timeout= --verbose -v"
+			valopts+=" --active_bucket_timer_threshold -t --active_latency_config -f --active_latency_minimum_window -w --active_threshold_a -a --active_threshold_b -b --active_threshold_c -c --active_threshold_d -d --debug_log_trigger_enable -r --discard_debug_log -l --full_human_readable_config -F --latency_monitor_feature_enable -e --output-format -o --output-format-version --part_human_readable_config -p --set-options --timeout"
 
 			_nvme_opt_vals "--output-format -o" "normal json binary" \
 			               "--output-format-version" "1 2" \
@@ -3884,8 +3884,8 @@ plugin_ocp_opts () {
 			;;
 
 		"set-telemetry-profile")
-			opts+=" --dry-run --no-ioctl-probing --no-retries --no-uuid -n --output-format= -o --output-format-version= --quiet --set-options= --telemetry-profile-select= -t --timeout= --verbose -v"
-			valopts+=" --output-format -o --output-format-version --set-options --telemetry-profile-select -t --timeout"
+			opts+=" --dry-run --full-human-readable= -F --no-ioctl-probing --no-retries --no-uuid -n --output-format= -o --output-format-version= --quiet --set-options= --telemetry-profile-select= -t --timeout= --verbose -v"
+			valopts+=" --full-human-readable -F --output-format -o --output-format-version --set-options --telemetry-profile-select -t --timeout"
 
 			_nvme_opt_vals "--output-format -o" "normal json binary" \
 			               "--output-format-version" "1 2" \

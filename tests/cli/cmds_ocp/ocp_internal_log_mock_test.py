@@ -5,8 +5,8 @@
 # Copyright (c) 2026 Micron Technology, Inc.
 #
 # Authors: Broc Going <bgoing@micron.com>
-"""Tests for "nvme ocp internal-log -t host|controller" against a mocked
-controller.
+"""Tests for "nvme ocp internal-log -t host|controller|latency-monitor"
+against a mocked controller.
 
 Without -l and -s, internal-log reads the telemetry log and the C9h
 Telemetry String Log from the drive, saves both, and decodes them; with
@@ -32,8 +32,9 @@ Tests in this module verify:
     file; log files decode to stdout; --output-file is rejected.
   * The telemetry header, Reason Identifier, Data Area 1 header and SMART
     sections decode to the values in the log, for host and controller
-    logs, and a log ending inside the Data Area 1 header decodes no
-    further.
+    logs, with the Serial and Model Numbers as text, the OCP 2.8 Data
+    Area 1 header fields left out of a log older than OCP 2.8, and a log
+    ending inside the Data Area 1 header decodes no further.
   * Data Area 1 and 2 statistics: every descriptor field, each
     Statistic Information field from its own bits, names from the string
     log and the built-in table, string log tables and ASCII strings that
@@ -43,27 +44,39 @@ Tests in this module verify:
     identifier.
   * The statistics walk: statistics of different sizes and of none, the
     statistics size bounding it, a statistic running past that size
-    being reported, and statistics running past the end of the log being
-    rejected.
-  * Context Statistic Descriptors (6Dh, 6Eh, 6Fh, and any statistic with
-    the Context Index flag): the context data and each type's scope
-    fields, the encapsulated statistics as records of their own, an
-    invalid Context Data Size reported without changing where they
-    start, a container too small for its context data, containers that
-    nest, encapsulated statistics running past their container, and the
-    end-of-list identifier inside one. Two containers are checked
-    against a customer's example report, field for field.
+    being reported, and statistics running past the end of the log or
+    outside their data area being rejected.
+  * Context Statistic Descriptors (6Dh, 6Eh, 6Fh, 71h, and any statistic
+    with the Context Index flag): the context data and each type's scope
+    fields, the encapsulated statistics as records of their own, the OCP
+    2.7 and 2.8 Context Data Sizes decoding alike, an invalid Context
+    Data Size reported without changing where they start, a container
+    too small for its context data, containers that nest, encapsulated
+    statistics running past their container, and the end-of-list
+    identifier inside one. Two containers are checked against a
+    customer's example report, field for field.
   * Option handling: fetching a controller log the drive does not
     support failing, log files decoded without querying the drive, -t
     taken from a log file's ID and checked against it, the log
     ID check, telemetry and string logs shorter than their headers, files
-    read whatever their names, -a 3 and -a 4 decoding
-    Data Area 2, invalid -a, -t and -o values, and -o json.
+    read whatever their names, invalid -a, -t and -o values, and -o json.
+  * Data Areas 3 and 4: decoded under -a 3 and -a 4 only when Telemetry
+    Log Info marks them partly or fully human readable, their statistics
+    and FIFOs, Data Areas 1 and 2 decoding the same as under -a 2, and
+    statistics outside Data Area 3, or in a Data Area 3 the log does not
+    hold, being rejected.
+  * The Latency Monitor Debug log page (CAh): read only when the C3h log
+    page enables its human readable format (LMDLOG-1), from LID CAh with
+    the OCP UUID index; a log file with LID CAh decoded as one, a -t
+    naming another type refused; decoded with the Host-Initiated header
+    layout and its data areas as a host log's; and the header values
+    LMDLOG-4, TELDF-6, TELDF-7 and TELDF-73 fix checked.
 
 Runs nowhere but Linux: libmock_nvme.so is an LD_PRELOAD shim.
 
 Usage: python3 ocp_internal_log_mock_test.py <nvme-binary> <mock-lib>
 """
+import itertools
 import json
 import os
 import struct
@@ -78,6 +91,7 @@ from tests.cli.cmds_ocp.ocp_mock_test import (MODES, STR_DA_EVENT_FIFO_INFO,
                                          OCPInternalLogTestBase, pack_id_ctrl,
                                          parse_text_report, text_fields,
                                          text_records)
+from tests.e2e.plugins.cmds_ocp import ocp_c3_layout as c3
 from tests.e2e.plugins.cmds_ocp import ocp_telemetry_layout as layout
 
 # Get Log Page Log Specific Parameter for the host-initiated log.
@@ -105,6 +119,18 @@ def telemetry_log(lid=layout.LID_TELEMETRY_HOST, **kwargs):
     kwargs.setdefault('da1_stats', [layout.statistic(0x22, bytes(8))])
     kwargs.setdefault('da2_stats', [layout.statistic(0x23, bytes(8))])
     return layout.pack_telemetry(lid=lid, **kwargs)
+
+
+def lm_debug_log(overlay=None, **kwargs):
+    """A Latency Monitor Debug log page with the header values LMDLOG-4,
+    TELDF-6, TELDF-7 and TELDF-73 give it, then @overlay."""
+    fixed = {
+        layout.HDR_BYTE_380: b'\x01',
+        layout.DA1_START + layout.DA1_PROFILES_SUPPORTED: b'\xff\xff',
+        layout.DA1_START + layout.DA1_LOG_ADDRESS: bytes([layout.LID_LM_DEBUG]),
+    }
+    return telemetry_log(lid=layout.LID_LM_DEBUG,
+                         overlay={**fixed, **(overlay or {})}, **kwargs)
 
 
 def string_log():
@@ -477,10 +503,25 @@ class TestInternalLogPrintOnly(OCPInternalLogTestBase):
         self.assert_nothing_written()
 
 
+# Padded with NULs, then spaces; the tab and the byte above 7Eh print as
+# '.' in any locale.
+SERIAL_NUMBER = b'SN-1234\tAB'.ljust(12, b'\0').ljust(
+    layout.SERIAL_NUMBER_LEN, b' ')
+MODEL_NUMBER = b'OCP TEST\xe9MODEL 2.8'.ljust(layout.MODEL_NUMBER_LEN, b' ')
+
+# Data Area 1 header fields that were Reserved before OCP 2.8.
+OCP_2_8_DA1_FIELDS = (
+    'Telemetry Log Info', 'Log Address', 'PCI Vendor ID',
+    'PCI Subsystem Vendor ID', 'Serial Number',
+    'Data Area 3 Statistic Start', 'Data Area 3 Statistic Size',
+    'Data Area 4 Statistic Start', 'Data Area 4 Statistic Size',
+    'Model Number')
+
+
 class TestInternalLogHeaders(OCPInternalLogTestBase):
     """The fixed-layout sections ahead of the statistics."""
 
-    def _telemetry(self, lid=layout.LID_TELEMETRY_HOST):
+    def _telemetry(self, lid=layout.LID_TELEMETRY_HOST, major_version=4):
         reason = layout.HDR_REASON_ID
         da1 = layout.DA1_START
         return telemetry_log(lid=lid, overlay={
@@ -491,11 +532,18 @@ class TestInternalLogHeaders(OCPInternalLogTestBase):
             reason + layout.REASON_LINE_NUMBER: struct.pack('<H', 0x1234),
             reason + layout.REASON_VALID_FLAGS: b'\x07',
             reason + layout.REASON_VU_EXTENSION: bytes(range(0x80, 0xA0)),
-            da1 + layout.DA1_MAJOR_VERSION: struct.pack('<HH', 5, 2),
+            da1 + layout.DA1_MAJOR_VERSION: struct.pack('<HH', major_version,
+                                                        2),
             da1 + layout.DA1_TIMESTAMP: DA1_TIMESTAMP_MS.to_bytes(
                 6, 'little') + b'\xA5\x5A',
             da1 + layout.DA1_PROFILES_SUPPORTED: b'\x03\x01',
+            da1 + layout.DA1_TELEMETRY_LOG_INFO: b'\x02\x07',
             da1 + layout.DA1_STRING_LOG_SIZE: struct.pack('<Q', 0x1234),
+            da1 + layout.DA1_PCI_VID: struct.pack('<HH', 0x1344, 0x1345),
+            da1 + layout.DA1_SERIAL_NUMBER: SERIAL_NUMBER,
+            da1 + layout.DA3_STAT_START: struct.pack('<QQQQ', 0x31, 0x32,
+                                                     0x41, 0x42),
+            da1 + layout.DA1_MODEL_NUMBER: MODEL_NUMBER,
             da1 + layout.DA1_SMART: b'\x05\x40\x01',
             da1 + layout.DA1_SMART_EXTENDED: b'\x10',
         })
@@ -526,8 +574,10 @@ class TestInternalLogHeaders(OCPInternalLogTestBase):
         'Telemetry Controller-Initiated Data Generation Number': '0x44',
     }
 
+    # OCP 2.8 decodes bytes 7:0 of the 64 overlaid as the Error ID
+    # (TELRI-1) and leaves bytes 63:8 Reserved (TELRI-7).
     _REASON_EXPECTED = {
-        'Error ID': '0x' + layout.hex_upper(bytes(range(64))),
+        'Error ID': f'0x{int.from_bytes(bytes(range(8)), "little"):x}',
         'File ID': '0x102030405',
         'Line Number': '0x1234',
         'Valid Flags': '0x07',
@@ -538,12 +588,21 @@ class TestInternalLogHeaders(OCPInternalLogTestBase):
     def _da1_expected(self, telemetry):
         fifo1, fifo2 = layout.fifo_table(telemetry)[:2]
         return {
-            'Major Version': '0x0005',
+            'Major Version': '0x0004',
             'Minor Version': '0x0002',
             'Timestamp': '2023-11-14D|22:13:20:123',
             'Number Telemetry Profiles Supported': '0x03',
             'Telemetry Profile Selected': '0x01',
+            'Telemetry Log Info': '0x02',
+            'Log Address': '0x07',
             'Telemetry String Log Size': '0x1234',
+            'PCI Vendor ID': '0x1344',
+            'PCI Subsystem Vendor ID': '0x1345',
+            'Serial Number': 'SN-1234.AB',
+            'Data Area 3 Statistic Start': '0x31',
+            'Data Area 3 Statistic Size': '0x32',
+            'Data Area 4 Statistic Start': '0x41',
+            'Data Area 4 Statistic Size': '0x42',
             'Event FIFO 1 Data Area': '0x01',
             'Event FIFO 1 Start': f'0x{fifo1.start_dw:x}',
             'Event FIFO 1 Size': f'0x{fifo1.size_dw:x}',
@@ -551,6 +610,7 @@ class TestInternalLogHeaders(OCPInternalLogTestBase):
             'Event FIFO 2 Start': f'0x{fifo2.start_dw:x}',
             'Event FIFO 2 Size': f'0x{fifo2.size_dw:x}',
             'Event FIFO 3 Data Area': '0x00',
+            'Model Number': 'OCP TEST.MODEL 2.8',
         }
 
     def _sections(self, report):
@@ -597,6 +657,33 @@ class TestInternalLogHeaders(OCPInternalLogTestBase):
                                     mode=mode)):
                     self.assertEqual(
                         [k for k in fields if 'Reserved' in k], [])
+
+    def test_log_before_ocp_2_8_omits_the_ocp_2_8_fields(self):
+        """A Major Version below 4 leaves out the fields OCP 2.8 defines
+        in formerly Reserved bytes, whatever those bytes hold."""
+        telemetry = self._telemetry(major_version=3)
+        expected = {k: v for k, v in self._da1_expected(telemetry).items()
+                    if k not in OCP_2_8_DA1_FIELDS}
+        expected['Major Version'] = '0x0003'
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                da1 = self._sections(self.decode(telemetry, string_log(),
+                                                 mode=mode))[2]
+                self.assertSubset(expected, da1)
+                for key in OCP_2_8_DA1_FIELDS:
+                    self.assertNotIn(key, da1)
+
+    def test_log_before_ocp_2_8_has_a_64_byte_error_id(self):
+        """A Major Version below 4 decodes bytes 63:0 of the Reason
+        Identifier as the Error ID."""
+        telemetry = self._telemetry(major_version=3)
+        expected = {**self._REASON_EXPECTED,
+                    'Error ID': '0x' + layout.hex_upper(bytes(range(64)))}
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                reason = self._sections(self.decode(telemetry, string_log(),
+                                                    mode=mode))[1]
+                self.assertSubset(expected, reason)
 
     def test_controller_log_sections(self):
         telemetry = self._telemetry(layout.LID_TELEMETRY_CTRL)
@@ -675,6 +762,7 @@ CONTEXTS = {
     layout.STAT_NAMESPACE_ID_CONTEXT: layout.namespace_id_context(0x12345678),
     layout.STAT_CONTROLLER_ID_CONTEXT: layout.controller_id_context(0x0102),
     layout.STAT_QUEUE_ID_CONTEXT: layout.queue_id_context(0x0304, 0x0506),
+    layout.STAT_FDP_CONTEXT: layout.fdp_context(0x0708),
 }
 CONTEXT_NAMES = {
     layout.STAT_NAMESPACE_ID_CONTEXT:
@@ -682,6 +770,7 @@ CONTEXT_NAMES = {
     layout.STAT_CONTROLLER_ID_CONTEXT:
         'Controller ID Context Statistic Descriptor',
     layout.STAT_QUEUE_ID_CONTEXT: 'Queue ID Context Statistic Descriptor',
+    layout.STAT_FDP_CONTEXT: 'FDP Context Descriptor',
 }
 # (name, offset, size) of each scope field, offsets into the context data.
 SCOPE_FIELDS = {
@@ -689,6 +778,7 @@ SCOPE_FIELDS = {
     layout.STAT_CONTROLLER_ID_CONTEXT: [('Controller ID', 6, 2)],
     layout.STAT_QUEUE_ID_CONTEXT: [('Controller ID', 4, 2),
                                    ('Queue ID', 6, 2)],
+    layout.STAT_FDP_CONTEXT: [('Reclaim Unit Handle', 6, 2)],
 }
 
 # What the decoder reports on statistics it cannot decode as laid out.
@@ -698,7 +788,7 @@ STAT_ERRORS = ('Invalid statistic', 'Context Statistic 0x')
 def context_expected(stat_id, name, context, encapsulated=(),
                      context_index=1, **stat):
     """A decoded Context Statistic Descriptor: its @context data, the
-    scope fields of the three defined types, and the @encapsulated
+    scope fields of the defined types, and the @encapsulated
     statistics' expected records. Its data size spans the context data
     and every encapsulated descriptor."""
     size_dw = len(context) // layout.DWORD + sum(
@@ -799,13 +889,16 @@ class TestInternalLogStatistics(OCPInternalLogTestBase):
              for f in fields])
 
     def test_names_from_the_string_log_and_the_built_in_table(self):
-        """The string log names a statistic first; identifiers up to 6Fh
+        """The string log names a statistic first; identifiers up to 83h
         fall back to the spec's names, and others stay unnamed."""
         ids = {
             0x0022: 'XOR Recovery Count',
             0x0023: 'CUSTOM UREC',
             0x006C: 'Proactive Bad Die Retirement',
-            0x0070: '',
+            0x0070: 'Host Trim LBA Request Count (Non-persistent)',
+            0x0072: 'Estimated Cold Data Percentage',
+            0x0083: 'GC Writes',
+            0x0084: '',
             0x8001: 'VENDOR STAT',
             0x8002: '',
         }
@@ -1013,6 +1106,7 @@ class TestInternalLogStatistics(OCPInternalLogTestBase):
             layout.STAT_NAMESPACE_ID_CONTEXT: ['0x12345678'],
             layout.STAT_CONTROLLER_ID_CONTEXT: ['0x102'],
             layout.STAT_QUEUE_ID_CONTEXT: ['0x304', '0x506'],
+            layout.STAT_FDP_CONTEXT: ['0x708'],
         }
         stats, expected = [], []
         for stat_id, context in CONTEXTS.items():
@@ -1029,16 +1123,39 @@ class TestInternalLogStatistics(OCPInternalLogTestBase):
         expected.append(XOR_RECOVERY_EXPECTED)
         self.assert_statistics(stats, expected)
 
+    def test_context_data_size_of_either_revision(self):
+        """OCP 2.7 sets Context Data Size to 2h, the context data alone;
+        OCP 2.8 sets it to the Statistic Data Size, the whole container.
+        Either way the encapsulated descriptors start after the two Dwords
+        of context data and run to the end of the container, so the
+        statistic after it decodes."""
+        stat_id = layout.STAT_FDP_CONTEXT
+        size_dw = (len(CONTEXTS[stat_id])
+                   + sum(len(stat) for stat in INNER)) // layout.DWORD
+        for revision, context_data_size in (
+                ('2.7', layout.CONTEXT_DATA_DWORDS), ('2.8', size_dw)):
+            with self.subTest(revision=revision):
+                context = layout.fdp_context(0x0708, context_data_size)
+                expected = context_expected(stat_id, CONTEXT_NAMES[stat_id],
+                                            context, INNER_EXPECTED)
+                self.assertEqual(expected['Statistic Data Size'],
+                                 f'0x{size_dw:x}')
+                self.assert_statistics(
+                    [layout.context_statistic(stat_id, context, INNER),
+                     XOR_RECOVERY],
+                    [expected, XOR_RECOVERY_EXPECTED])
+
     def test_context_identifier_without_the_flag(self):
-        """6Dh-6Fh are Context Statistic Descriptors even with the Context
-        Index flag clear."""
-        stat_id = layout.STAT_QUEUE_ID_CONTEXT
-        self.assert_statistics(
-            [layout.context_statistic(stat_id, CONTEXTS[stat_id], INNER,
-                                      context_index=False)],
-            [context_expected(stat_id, CONTEXT_NAMES[stat_id],
-                              CONTEXTS[stat_id], INNER_EXPECTED,
-                              context_index=0)])
+        """6Dh-6Fh and 71h are Context Statistic Descriptors even with the
+        Context Index flag clear."""
+        for stat_id, context in CONTEXTS.items():
+            with self.subTest(stat_id=stat_id):
+                self.assert_statistics(
+                    [layout.context_statistic(stat_id, context, INNER,
+                                              context_index=False)],
+                    [context_expected(stat_id, CONTEXT_NAMES[stat_id],
+                                      context, INNER_EXPECTED,
+                                      context_index=0)])
 
     def test_invalid_context_data_size(self):
         """A Context Data Size of 0, or one larger than the Statistic Data
@@ -1074,8 +1191,8 @@ class TestInternalLogStatistics(OCPInternalLogTestBase):
 
     def test_context_statistics_do_not_nest(self):
         """An encapsulated descriptor flagged as a Context Statistic
-        Descriptor, or with a 6Dh-6Fh identifier, is reported and printed
-        with its data undecoded; its siblings still decode."""
+        Descriptor, or with a context type's identifier, is reported and
+        printed with its data undecoded; its siblings still decode."""
         flagged = layout.statistic(0x01, bytes(4), context_index=True)
         typed = layout.context_statistic(layout.STAT_NAMESPACE_ID_CONTEXT,
                                          layout.namespace_id_context(7),
@@ -1215,6 +1332,25 @@ class TestInternalLogStatistics(OCPInternalLogTestBase):
                               self.decode_fails(telemetry[:cut],
                                                 layout.pack_string_log(),
                                                 mode=mode))
+
+    def test_statistics_outside_their_data_area_are_rejected(self):
+        """Statistics the OCP header places past the end of their data
+        area, including where the Dword counts would wrap, are
+        rejected."""
+        da1_dw = 4 * layout.BLOCK_SIZE // layout.DWORD
+        for start_dw, size_dw in ((da1_dw, 1), (0, da1_dw + 1),
+                                  (1, 2 ** 64 - 1), (2 ** 62, 2 ** 62)):
+            telemetry = layout.pack_telemetry(
+                da1_stats=[layout.statistic(0x01, bytes(4))], da1_blocks=4,
+                overlay={layout.DA1_START + layout.DA1_STAT_START:
+                         struct.pack('<QQ', start_dw, size_dw)})
+            for mode in MODES:
+                with self.subTest(start_dw=start_dw, size_dw=size_dw,
+                                  mode=mode):
+                    self.assertIn('Invalid statistics bounds for Data Area 1',
+                                  self.decode_fails(telemetry,
+                                                    layout.pack_string_log(),
+                                                    mode=mode))
 
     def test_identifier_zero_ends_the_list(self):
         self.assert_statistics(
@@ -1380,7 +1516,8 @@ class TestInternalLogOptions(OCPInternalLogTestBase):
     def test_invalid_telemetry_type_is_rejected(self):
         result = self._invalid_option('-t', 'bogus')
         self.assertIn("invalid value 'bogus' for -t: expected one of: host, "
-                      "controller, host0, host1", result.stderr)
+                      "controller, latency-monitor, host0, host1",
+                      result.stderr)
 
     def test_invalid_data_area_exits_nonzero(self):
         self.assertNotEqual(self._invalid_option('-a', '5').returncode, 0)
@@ -1389,15 +1526,327 @@ class TestInternalLogOptions(OCPInternalLogTestBase):
         self.assertNotEqual(self._invalid_option('-t', 'bogus').returncode,
                             0)
 
-    def test_data_areas_3_and_4_include_data_area_2(self):
-        """-a 3 and -a 4 decode Data Areas 1 and 2; Data Areas 3 and 4
-        have no OCP layout to decode."""
+
+NO_HUMAN_READABLE_NOTE = ('NOTE: Telemetry Log Info reports no human '
+                          'readable data in Data Areas 3 and 4.')
+PARTLY_NOTE = ('NOTE: Data Areas 3 and 4 are only partly human readable.')
+BOTH_BITS_WARNING = ('WARNING: Telemetry Log Info reports Data Areas 3 and 4 '
+                     'as both partly and fully human readable; decoding '
+                     'them.')
+PRE_OCP_2_8_NOTE = ('NOTE: Telemetry log predates OCP 2.8; Data Areas 3 '
+                    'and 4 are not decoded.')
+TELEMETRY_LOG_INFO_MESSAGES = (NO_HUMAN_READABLE_NOTE, PARTLY_NOTE,
+                               BOTH_BITS_WARNING, PRE_OCP_2_8_NOTE)
+STR_DA_FIFOS = 'Data Area {} Event FIFO info'
+
+
+class TestInternalLogDataAreas3And4(OCPInternalLogTestBase):
+    """Data Areas 3 and 4 are decoded as Telemetry Log Info allows."""
+
+    FIFO_NAMES = {1: 'HOST FIFO', 2: 'PHYS FIFO 02', 3: 'DA3 FIFO',
+                  4: 'DA4 FIFO'}
+
+    def telemetry(self, info, **kwargs):
+        kwargs.setdefault('fifos', {
+            1: layout.Fifo(1, EVENTS_DA1), 2: layout.Fifo(2, EVENTS_DA2),
+            3: layout.Fifo(3, EVENTS_DA2), 4: layout.Fifo(4, EVENTS_DA2)})
+        kwargs.setdefault('da3_stats', [layout.statistic(0x24, bytes(4))])
+        kwargs.setdefault('da4_stats', [layout.statistic(0x25, bytes(8))])
+        return telemetry_log(telemetry_log_info=info, **kwargs)
+
+    def strings(self):
+        return layout.pack_string_log(fifo_names=self.FIFO_NAMES)
+
+    def titles(self, report):
+        return list(report) if isinstance(report, dict) else [
+            name for name, _ in report]
+
+    def stat_ids(self, report, da):
+        section = self.section(report, STR_DA_STATS.format(da))
+        if not isinstance(report, dict):
+            section = text_records(section)
+        return [s['Statistics Identifier'] for s in section]
+
+    def test_telemetry_log_info_selects_what_is_decoded(self):
+        """The partly human readable note appears only with -v; the note
+        that Data Areas 3 and 4 are not decoded, and the warning, appear
+        unless --quiet is given."""
+        cases = (
+            (0, False, NO_HUMAN_READABLE_NOTE, ('', '-v')),
+            (layout.TVDPHR, True, PARTLY_NOTE, ('-v',)),
+            (layout.TVDFHR, True, None, ()),
+            (layout.TVDPHR | layout.TVDFHR, True, BOTH_BITS_WARNING,
+             ('', '-v')),
+        )
+        for info, decoded, expected, shown_with in cases:
+            for flag, value, mode in itertools.product(
+                    ('', '-v', '--quiet'), ('3', '4'), MODES):
+                message = expected if flag in shown_with else None
+                args = ('-a', value) + ((flag,) if flag else ())
+                with self.subTest(info=info, flag=flag,
+                                  data_area=value, mode=mode):
+                    report, output = self.decode_with_output(
+                        self.telemetry(info), self.strings(), *args,
+                        mode=mode)
+                    titles = self.titles(report)
+                    self.assertIn(STR_DA_STATS.format(2), titles)
+                    self.assertIn(STR_DA_FIFOS.format(2), titles)
+                    for da in (3, 4):
+                        present = decoded and da <= int(value)
+                        for title in (STR_DA_STATS.format(da),
+                                      STR_DA_FIFOS.format(da)):
+                            self.assertEqual(title in titles, present, title)
+                    for other in TELEMETRY_LOG_INFO_MESSAGES:
+                        self.assertEqual(other in output, other == message,
+                                         other)
+
+    def test_log_before_ocp_2_8_ignores_telemetry_log_info(self):
+        """Byte 34 is Reserved before OCP 2.8, so a set TVDFHR there does
+        not decode Data Areas 3 and 4; the note appears unless --quiet is
+        given."""
+        telemetry = self.telemetry(layout.TVDFHR, major_version=3)
+        for flag, mode in itertools.product(('', '-v', '--quiet'), MODES):
+            args = ('-a', '4') + ((flag,) if flag else ())
+            with self.subTest(flag=flag, mode=mode):
+                report, output = self.decode_with_output(
+                    telemetry, self.strings(), *args, mode=mode)
+                titles = self.titles(report)
+                self.assertIn(STR_DA_STATS.format(2), titles)
+                for da in (3, 4):
+                    self.assertNotIn(STR_DA_STATS.format(da), titles)
+                    self.assertNotIn(STR_DA_FIFOS.format(da), titles)
+                for message in TELEMETRY_LOG_INFO_MESSAGES:
+                    self.assertEqual(
+                        message in output,
+                        flag != '--quiet' and message == PRE_OCP_2_8_NOTE,
+                        message)
+
+    def test_data_area_3_and_4_contents(self):
+        telemetry = self.telemetry(layout.TVDFHR)
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                report = self.decode(telemetry, self.strings(), '-a', '4',
+                                     mode=mode)
+                self.assertEqual(self.stat_ids(report, 3), ['0x24'])
+                self.assertEqual(self.stat_ids(report, 4), ['0x25'])
+                for da in (3, 4):
+                    self.assertEqual(
+                        self.fifo_titles(report, da),
+                        [f'EVENT FIFO {da} - {self.FIFO_NAMES[da]}'])
+
+    def test_lower_data_areas_are_unchanged(self):
+        """Telemetry Log Info and -a 3 or -a 4 leave the Data Area 1 and 2
+        sections as -a 2 decodes them."""
+        for info in (0, layout.TVDFHR):
+            telemetry = self.telemetry(info)
+            base = self.decode(telemetry, self.strings(), '-a', '2')
+            for value in ('3', '4'):
+                with self.subTest(info=info, data_area=value):
+                    report = self.decode(telemetry, self.strings(), '-a',
+                                         value)
+                    for key in base:
+                        self.assertEqual(report[key], base[key], key)
+
+    def test_no_telemetry_log_info_note_below_data_area_3(self):
+        _, output = self.decode_with_output(self.telemetry(0),
+                                            self.strings(), '-a', '2', '-v')
+        for message in TELEMETRY_LOG_INFO_MESSAGES:
+            self.assertNotIn(message, output)
+
+    def test_statistics_outside_data_area_3_are_rejected(self):
+        """Data Area 3 statistics placed past its end are rejected."""
+        overlay = {layout.DA1_START + layout.DA3_STAT_START:
+                   struct.pack('<QQ', 0, layout.BLOCK_SIZE)}
+        telemetry = self.telemetry(layout.TVDFHR, overlay=overlay)
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                self.assertIn('Invalid statistics bounds for Data Area 3',
+                              self.decode_fails(telemetry, self.strings(),
+                                                '-a', '4', mode=mode))
+
+    def test_data_area_3_past_the_end_of_the_file_is_rejected(self):
+        """A file read with -a 2 and decoded with -a 3 has the header's
+        Data Area 3 statistics but not their bytes."""
+        telemetry = self.telemetry(layout.TVDFHR)
+        cut = telemetry[:data_area_end(telemetry, 2)]
         for value in ('3', '4'):
-            with self.subTest(data_area=value):
-                report = self.decode(telemetry_log(), string_log(),
-                                     '-a', value)
-                self.assertIn('Data Area 2 Event FIFO info', report)
-                self.assertIn(STR_DA_STATS.format(2), report)
+            for mode in MODES:
+                with self.subTest(data_area=value, mode=mode):
+                    self.assertIn('Invalid statistics bounds for Data Area 3',
+                                  self.decode_fails(cut, self.strings(),
+                                                    '-a', value, mode=mode))
+
+
+class TestInternalLogLatencyMonitorDebug(OCPInternalLogTestBase):
+    """-t latency-monitor: the Latency Monitor Debug log page (CAh)."""
+
+    LM_TYPE = ('-t', 'latency-monitor')
+    LM_DEBUG_WARNING = 'WARNING: Latency Monitor Debug log'
+    NOT_HUMAN_READABLE_MSG = ('The Latency Monitor Debug log page (CAh) is '
+                              'not human readable.')
+
+    def setUp(self):
+        super().setUp()
+        self.lmd = lm_debug_log()
+        self.server.logs = {
+            layout.LID_LM_DEBUG: self.lmd,
+            layout.LID_STRING_LOG: string_log(),
+            c3.LID: c3.pack(feature_status=c3.LMDPHRE),
+        }
+
+    def saved(self):
+        with open(f'{self.out_prefix}-lm-debug.bin', 'rb') as f:
+            return f.read()
+
+    def test_fetch_reads_lid_cah_with_the_ocp_uuid_index(self):
+        self.server.uuid_slot = 1
+        self.assertOk(self.run_internal_log(*self.LM_TYPE, '-a', '2'))
+        reads = self.server.log_reads(layout.LID_LM_DEBUG)
+        self.assertEqual((reads[0].lpo, reads[0].data_len),
+                         (0, layout.HEADER_SIZE))
+        offset = layout.HEADER_SIZE
+        for read in reads[1:]:
+            self.assertEqual(read.lpo, offset)
+            offset += read.data_len
+        self.assertEqual(offset, data_area_end(self.lmd, 2))
+        self.assertEqual({r.cdw14 & 0x7F for r in reads}, {2})
+        self.assertEqual({(r.nsid, r.lsp) for r in reads}, {(NSID_ALL, 0)})
+        self.assertEqual(self.saved(), self.lmd[:data_area_end(self.lmd, 2)])
+        self.assertEqual(self.server.log_reads(layout.LID_TELEMETRY_HOST), [])
+        self.assertEqual(self.server.log_reads(layout.LID_TELEMETRY_CTRL), [])
+
+    def test_no_uuid_reads_with_uuid_index_0(self):
+        self.server.uuid_slot = 1
+        self.assertOk(self.run_internal_log(*self.LM_TYPE, '--no-uuid'))
+        for lid in (c3.LID, layout.LID_LM_DEBUG, layout.LID_STRING_LOG):
+            with self.subTest(lid=hex(lid)):
+                reads = self.server.log_reads(lid)
+                self.assertTrue(reads)
+                self.assertEqual({r.cdw14 & 0x7F for r in reads}, {0})
+
+    def test_each_human_readable_enable_allows_the_fetch(self):
+        for status in (c3.LMDPHRE, c3.LMDFHRE):
+            with self.subTest(feature_status=hex(status)):
+                self.server.logs[c3.LID] = c3.pack(feature_status=status)
+                self.assertOk(self.run_internal_log(*self.LM_TYPE))
+                self.assertTrue(self.server.log_reads(layout.LID_LM_DEBUG))
+
+    def test_fetch_is_refused_unless_c3h_enables_human_readable(self):
+        cases = {
+            'version 6, neither enabled': (
+                c3.pack(feature_status=c3.LMFE | c3.ALCALM1S | c3.AMLS),
+                self.NOT_HUMAN_READABLE_MSG),
+            'version 5 with HITFS': (
+                c3.pack(version=5, feature_status=0x0F),
+                self.NOT_HUMAN_READABLE_MSG),
+            'unknown GUID': (
+                c3.pack(feature_status=c3.LMDPHRE, guid=bytes(16)),
+                'Unknown GUID in C3 Log Page data'),
+            'unreadable': (SC_INVALID_FIELD,
+                           'Could not read the C3h log page'),
+        }
+        for name, (page, message) in cases.items():
+            with self.subTest(name):
+                self.server.logs[c3.LID] = page
+                result = self.run_internal_log(*self.LM_TYPE)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.server.log_reads(layout.LID_LM_DEBUG),
+                                 [])
+
+    @staticmethod
+    def data_area_sections(report):
+        """The statistics and event FIFO sections of a report."""
+        if isinstance(report, dict):
+            return {title: value for title, value in report.items()
+                    if title.startswith('Data Area ')}
+        return [(title, lines) for title, lines in report
+                if title.startswith(('Data Area ', 'EVENT FIFO '))]
+
+    def test_decodes_like_a_host_log(self):
+        """Apart from its header, a Latency Monitor Debug log decodes as
+        the Host-Initiated log with the same data areas does."""
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                lmd = self.decode(self.lmd, string_log(), '-a', '2',
+                                  *self.LM_TYPE, mode=mode)
+                host = self.decode(telemetry_log(), string_log(), '-a', '2',
+                                   mode=mode)
+                self.assertTrue(self.data_area_sections(host))
+                self.assertEqual(self.data_area_sections(lmd),
+                                 self.data_area_sections(host))
+
+    def test_header_decodes_with_the_host_layout(self):
+        """With or without -t, the type comes from the Log Identifier."""
+        for mode in MODES:
+            for args in (self.LM_TYPE, ()):
+                with self.subTest(mode=mode, args=args):
+                    report, output = self.decode_with_output(
+                        self.lmd, string_log(), *args, mode=mode)
+                    self.assertIn('Extracting Latency Monitor Debug '
+                                  'Telemetry', output)
+                    header = (dict(report['Log Page Header'])
+                              if mode == 'json' else
+                              text_fields(self.section(report,
+                                                       'Log Page Header')))
+                    self.assertEqual(header['LogIdentifier'], '0xca')
+                    self.assertEqual(header['Telemetry Host-Initiated Scope'],
+                                     '0x01')
+                    da1 = (report['Telemetry Host-Initiated Data Block 1']
+                           if mode == 'json' else
+                           text_fields(self.section(
+                               report, 'Telemetry Host-Initiated Data Block 1')))
+                    self.assertEqual(da1['Log Address'], '0xca')
+                    self.assertNotIn(self.LM_DEBUG_WARNING, output)
+
+    def test_data_areas_3_and_4_follow_telemetry_log_info(self):
+        lmd = lm_debug_log(telemetry_log_info=layout.TVDFHR,
+                           da3_stats=[layout.statistic(0x24, bytes(4))])
+        report = self.decode(lmd, string_log(), '-a', '3', *self.LM_TYPE)
+        self.assertIn(STR_DA_STATS.format(3), report)
+        lmd = lm_debug_log(da3_stats=[layout.statistic(0x24, bytes(4))])
+        report = self.decode(lmd, string_log(), '-a', '3', *self.LM_TYPE)
+        self.assertNotIn(STR_DA_STATS.format(3), report)
+
+    def test_fixed_header_values_are_checked(self):
+        da1 = layout.DA1_START
+        cases = {
+            'Host-Initiated Scope': {layout.HDR_BYTE_380: b'\x00'},
+            'Controller-Initiated Data Available': {
+                layout.HDR_BYTE_382: b'\x01'},
+            'Generation Number': {layout.HDR_BYTE_383: b'\x02'},
+            'Reason Identifier': {layout.HDR_REASON_ID + 127: b'\x01'},
+            'Log Address': {da1 + layout.DA1_LOG_ADDRESS: b'\x07'},
+            'Telemetry Profile Selected': {
+                da1 + layout.DA1_PROFILE_SELECTED: b'\x00'},
+        }
+        for field, overlay in cases.items():
+            for mode in MODES:
+                with self.subTest(field=field, mode=mode):
+                    _, output = self.decode_with_output(
+                        lm_debug_log(overlay=overlay), string_log(),
+                        *self.LM_TYPE, mode=mode)
+                    warnings = [line for line in output.splitlines()
+                                if self.LM_DEBUG_WARNING in line]
+                    self.assertEqual(len(warnings), 1, output)
+                    self.assertIn(field, warnings[0])
+
+    def test_header_values_of_other_logs_are_not_checked(self):
+        _, output = self.decode_with_output(telemetry_log(), string_log())
+        self.assertNotIn(self.LM_DEBUG_WARNING, output)
+
+    def test_telemetry_type_must_match_the_log(self):
+        """Rejected before anything is read from the drive."""
+        for telemetry, value, name in (
+                (self.lmd, 'host', 'Latency Monitor Debug'),
+                (telemetry_log(), 'latency-monitor', 'Host-Initiated')):
+            with self.subTest(telemetry_type=value):
+                result = self.run_internal_log('-t', value,
+                                               telemetry=telemetry)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'does not match the {name} log in '
+                              'telemetry-log.', result.stderr)
+                self.assertEqual(self.server.log_reads(), [])
 
 
 if __name__ == '__main__':

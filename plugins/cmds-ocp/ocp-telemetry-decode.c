@@ -3,6 +3,8 @@
  *
  * Authors: Jeff Lien <jeff.lien@wdc.com>,
  */
+#include <inttypes.h>
+
 #include <libnvme.h>
 
 #include <ccan/array_size/array_size.h>
@@ -24,7 +26,7 @@ static const struct statistic_entry statistic_identifiers_map[] = {
 	{ 0x07, "Internal Write Queue Depth"},
 	{ 0x08, "Internal Read Queue Depth"},
 	{ 0x09, "Pending Trim LBA Count"},
-	{ 0x0A, "Host Trim LBA Request Count"},
+	{ 0x0A, "Host Trim LBA Request Count"}, /* obsolete in OCP 2.8, see 70h */
 	{ 0x0B, "Current NVMe Power State"},
 	{ 0x0C, "Current DSSD Power State"},
 	{ 0x0D, "Program Fail Count"},
@@ -33,7 +35,7 @@ static const struct statistic_entry statistic_identifiers_map[] = {
 	{ 0x10, "Retention Writes"},
 	{ 0x11, "Wear Leveling Writes"},
 	{ 0x12, "Read Recovery Writes"},
-	{ 0x13, "GC Writes"},
+	{ 0x13, "GC Writes"}, /* obsolete in OCP 2.8, see 83h */
 	{ 0x14, "SRAM Correctable Count"},
 	{ 0x15, "DRAM Correctable Count"},
 	{ 0x16, "SRAM Uncorrectable Count"},
@@ -125,7 +127,27 @@ static const struct statistic_entry statistic_identifiers_map[] = {
 	{ 0x6C, "Proactive Bad Die Retirement"},
 	{ 0x6D, "Namespace ID Context Statistic Descriptor"},
 	{ 0x6E, "Controller ID Context Statistic Descriptor"},
-	{ 0x6F, "Queue ID Context Statistic Descriptor"}
+	{ 0x6F, "Queue ID Context Statistic Descriptor"},
+	{ 0x70, "Host Trim LBA Request Count (Non-persistent)"},
+	{ 0x71, "FDP Context Descriptor"},
+	{ 0x72, "Estimated Cold Data Percentage"},
+	{ 0x73, "Unsupported Request Error Status (URES)"},
+	{ 0x74, "ECRC Error Status (ECRCES)"},
+	{ 0x75, "Malformed TLP Status (MTS)"},
+	{ 0x76, "Receiver Overflow Status (ROS)"},
+	{ 0x77, "Unexpected Completion Status (UCS)"},
+	{ 0x78, "Completer Abort Status (CAS)"},
+	{ 0x79, "Completion Timeout Status (CTS)"},
+	{ 0x7A, "Flow Control Protocol Error Status (FCPES)"},
+	{ 0x7B, "Poisoned TLP Status (PTS)"},
+	{ 0x7C, "Data Link Protocol Error Status (DLPES)"},
+	{ 0x7D, "Advisory Non-Fatal Error Status (ANFES)"},
+	{ 0x7E, "Replay Timer Timeout Status (RTS)"},
+	{ 0x7F, "REPLAY_NUM Rollover Status (RRS)"},
+	{ 0x80, "Bad DLLP Status (BDS)"},
+	{ 0x81, "Bad TLP Status (BTS)"},
+	{ 0x82, "Receiver Error Status (RES)"},
+	{ 0x83, "GC Writes"},
 };
 
 /* OCP 2.7 Section 4.9.15.2 Event IDs; reserved and obsolete IDs are NULL. */
@@ -287,6 +309,17 @@ static const struct request_data reason_identifier[] = {
 	{ "VU Reason Extension", 32 }
 };
 
+/* OCP 2.8 shortens the Error ID to bytes 7:0 (TELRI-1, TELRI-7) */
+static const struct request_data reason_identifier_v2_8[] = {
+	{ "Error ID", 8 },
+	{ "Reserved", 56 },
+	{ "File ID", 8 },
+	{ "Line Number", 2 },
+	{ "Valid Flags", 1 },
+	{ "Reserved", 21 },
+	{ "VU Reason Extension", 32 }
+};
+
 static const struct request_data ocp_header_in_da1[] = {
 	{ "Major Version", 2 },
 	{ "Minor Version", 2 },
@@ -295,16 +328,29 @@ static const struct request_data ocp_header_in_da1[] = {
 	{ "Log page GUID", GUID_LEN },
 	{ "Number Telemetry Profiles Supported", 1 },
 	{ "Telemetry Profile Selected", 1 },
-	{ "Reserved2", 6 },
+	{ "Telemetry Log Info", 1, .min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Log Address", 1, .min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Reserved2", 4 },
 	{ "Telemetry String Log Size", 8 },
 	{ "Reserved3", 8 },
 	{ "Firmware Revision", 8 },
-	{ "Reserved4", 32 },
+	{ "PCI Vendor ID", 2, .min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "PCI Subsystem Vendor ID", 2, .min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Serial Number", 20, .format = FIELD_FORMAT_ASCII,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Reserved4", 8 },
 	{ "Data Area 1 Statistic Start", 8 },
 	{ "Data Area 1 Statistic Size", 8 },
 	{ "Data Area 2 Statistic Start", 8 },
 	{ "Data Area 2 Statistic Size", 8 },
-	{ "Reserved5", 32 },
+	{ "Data Area 3 Statistic Start", 8,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Data Area 3 Statistic Size", 8,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Data Area 4 Statistic Start", 8,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 },
+	{ "Data Area 4 Statistic Size", 8,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 },
 	{ "Event FIFO 1 Data Area", 1 },
 	{ "Event FIFO 2 Data Area", 1 },
 	{ "Event FIFO 3 Data Area", 1 },
@@ -353,7 +399,9 @@ static const struct request_data ocp_header_in_da1[] = {
 	{ "Event FIFO 15 Size", 8 },
 	{ "Event FIFO 16 Start", 8 },
 	{ "Event FIFO 16 Size", 8 },
-	{ "Reserved6", 80 }
+	{ "Reserved6", 40 },
+	{ "Model Number", 40, .format = FIELD_FORMAT_ASCII,
+		.min_version = OCP_TELEMETRY_DA1_V2_8 }
 };
 
 static const struct request_data smart[] = {
@@ -482,7 +530,9 @@ int get_telemetry_das_offset_and_size(
 		return -1;
 	}
 
-	if (ptelemetry_common_header->log_id == NVME_LOG_LID_TELEMETRY_HOST)
+	/* LMDLOG-1: the LMD log page uses the Host-Initiated header format. */
+	if (ptelemetry_common_header->log_id == NVME_LOG_LID_TELEMETRY_HOST ||
+	    ptelemetry_common_header->log_id == OCP_LID_LMLOG_DEBUG)
 		ptelemetry_das_offset->header_size =
 		sizeof(struct nvme_ocp_telemetry_host_initiated_header);
 	else if (ptelemetry_common_header->log_id == NVME_LOG_LID_TELEMETRY_CTRL)
@@ -492,33 +542,21 @@ int get_telemetry_das_offset_and_size(
 		return -1;
 
 	__u64 header_size = ptelemetry_das_offset->header_size;
-	__u64 da1_end = header_size + (__u64)le16_to_cpu(ptelemetry_common_header->da1_last_block) *
-		OCP_TELEMETRY_DATA_BLOCK_SIZE;
-	__u64 da2_end = header_size + (__u64)le16_to_cpu(ptelemetry_common_header->da2_last_block) *
-		OCP_TELEMETRY_DATA_BLOCK_SIZE;
-	__u64 da3_end = header_size + (__u64)le16_to_cpu(ptelemetry_common_header->da3_last_block) *
-		OCP_TELEMETRY_DATA_BLOCK_SIZE;
-	__u64 da4_end = header_size + (__u64)le32_to_cpu(ptelemetry_common_header->da4_last_block) *
-		OCP_TELEMETRY_DATA_BLOCK_SIZE;
+	__u64 last_block[DATA_AREA_4] = {
+		le16_to_cpu(ptelemetry_common_header->da1_last_block),
+		le16_to_cpu(ptelemetry_common_header->da2_last_block),
+		le16_to_cpu(ptelemetry_common_header->da3_last_block),
+		le32_to_cpu(ptelemetry_common_header->da4_last_block),
+	};
+	__u64 start = header_size;
 
-	ptelemetry_das_offset->da1_start_offset = header_size;
-	ptelemetry_das_offset->da1_size =
-		telemetry_da_size(ptelemetry_das_offset->da1_start_offset, da1_end, buf_len);
+	for (int i = 0; i < DATA_AREA_4; i++) {
+		__u64 end = header_size + last_block[i] * OCP_TELEMETRY_DATA_BLOCK_SIZE;
 
-	ptelemetry_das_offset->da2_start_offset = ptelemetry_das_offset->da1_start_offset +
-		ptelemetry_das_offset->da1_size;
-	ptelemetry_das_offset->da2_size =
-		telemetry_da_size(ptelemetry_das_offset->da2_start_offset, da2_end, buf_len);
-
-	ptelemetry_das_offset->da3_start_offset = ptelemetry_das_offset->da2_start_offset +
-		ptelemetry_das_offset->da2_size;
-	ptelemetry_das_offset->da3_size =
-		telemetry_da_size(ptelemetry_das_offset->da3_start_offset, da3_end, buf_len);
-
-	ptelemetry_das_offset->da4_start_offset = ptelemetry_das_offset->da3_start_offset +
-		ptelemetry_das_offset->da3_size;
-	ptelemetry_das_offset->da4_size =
-		telemetry_da_size(ptelemetry_das_offset->da4_start_offset, da4_end, buf_len);
+		ptelemetry_das_offset->da_start[i] = start;
+		ptelemetry_das_offset->da_size[i] = telemetry_da_size(start, end, buf_len);
+		start += ptelemetry_das_offset->da_size[i];
+	}
 
 	return 0;
 }
@@ -587,8 +625,8 @@ int get_statistic_id_ascii_string(const struct ocp_telemetry_logs *logs,
 	}
 
 	// If ASCII string isn't found, see in our internal Map
-	// for 2.5 Spec defined strings
-	if (identifier <= 0x6F) {
+	// for Spec defined strings
+	if ((size_t)identifier < ARRAY_SIZE(statistic_identifiers_map)) {
 		shr_strscpy(description,
 			    statistic_identifiers_map[identifier].description,
 			    OCP_TELEMETRY_DESCRIPTION_MAX);
@@ -1375,7 +1413,7 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 			printf("%s", buffer);
 	}
 
-	int offset_to_move = 0;
+	uint64_t offset_to_move = 0;
 	unsigned int event_des_size = sizeof(struct nvme_ocp_telemetry_event_descriptor);
 
 	while ((fifo_size > 0) && (offset_to_move < fifo_size)) {
@@ -1391,7 +1429,7 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 		__u16 event_id = 0;
 		char description_str[OCP_TELEMETRY_DESCRIPTION_MAX] = "";
 		unsigned int data_size = 0;
-		__u64 remaining = fifo_size - offset_to_move;
+		uint64_t remaining = fifo_size - offset_to_move;
 		bool is_snapshot = pevent_descriptor->debug_event_class_type ==
 				STATISTIC_SNAPSHOT_CLASS_TYPE;
 		struct nvme_ocp_statistic_snapshot_evt_class_format *psnapshot =
@@ -1408,11 +1446,12 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 			sizeof(struct nvme_ocp_telemetry_event_descriptor);
 		if (remaining < event_des_size) {
 			nvme_show_error(
-				"Invalid entry at offset 0x%x of Event FIFO %u: "
-				"class 0x%x needs a %u-byte header, %llu bytes left in FIFO",
+				"Invalid entry at offset 0x%" PRIx64
+				" of Event FIFO %u: class 0x%x needs a %u-byte header, "
+				"%" PRIu64 " bytes left in FIFO",
 				offset_to_move, event_fifo_number,
 				pevent_descriptor->debug_event_class_type,
-				event_des_size, (unsigned long long)remaining);
+				event_des_size, remaining);
 			return -1;
 		}
 
@@ -1425,15 +1464,15 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 				SIZE_OF_DWORD;
 		if (remaining - event_des_size < data_size) {
 			nvme_show_error(
-				"Invalid entry at offset 0x%x of Event FIFO %u: "
-				"class 0x%x, %s 0x%x declares %u data bytes, %llu left in FIFO",
+				"Invalid entry at offset 0x%" PRIx64
+				" of Event FIFO %u: class 0x%x, %s 0x%x declares %u data bytes, "
+				"%" PRIu64 " left in FIFO",
 				offset_to_move, event_fifo_number,
 				pevent_descriptor->debug_event_class_type,
 				is_snapshot ? "Statistic ID" : "Event ID",
 				le16_to_cpu(is_snapshot ? psnapshot->stat_id :
 					    pevent_descriptor->event_id),
-				data_size,
-				(unsigned long long)(remaining - event_des_size));
+				data_size, remaining - event_des_size);
 			return -1;
 		}
 
@@ -1587,7 +1626,7 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 				nvme_show_error(
 					"ERROR : OCP : Invalid NVMe Event FIFO entry\n");
 				nvme_show_error(
-					"FIFO: %d, offset: 0x%x\n",
+					"FIFO: %u, offset: 0x%" PRIx64 "\n",
 					event_fifo_number, offset_to_move);
 				nvme_show_error(
 					"Type: 0x%x, ID: 0x%x, Size: 0x%x\n",
@@ -1675,18 +1714,61 @@ int parse_event_fifo(const struct ocp_telemetry_logs *logs,
 }
 
 /*
+ * Sets @start and @size to the byte offset and length of Data Area @da, as
+ * cut to the log by get_telemetry_das_offset_and_size(). Returns false if
+ * @da is not 1-4.
+ */
+static bool telemetry_da_extent(struct nvme_ocp_telemetry_offsets *poffsets, int da,
+				__u64 *start, __u64 *size)
+{
+	if (da < DATA_AREA_1 || da > DATA_AREA_4)
+		return false;
+
+	*start = poffsets->da_start[da - 1];
+	*size = poffsets->da_size[da - 1];
+
+	return true;
+}
+
+/*
  * Data Area 1 always begins with the mandatory OCP DA1 header (which in
- * turn carries the DA1/DA2 statistics and event FIFO offsets/sizes). A
+ * turn carries every data area's statistics and event FIFO offsets). A
  * controller that has never captured a telemetry log for this type
- * reports Data Area 1 as empty (da1_size == 0); reading the DA1 header,
+ * reports Data Area 1 as empty (da_size[0] == 0); reading the DA1 header,
  * SMART blocks, statistics, or event FIFOs out of the telemetry buffer in
  * that case would run past the end of what was actually fetched/read.
  */
 static bool telemetry_da1_header_present(
 		struct nvme_ocp_telemetry_offsets *poffsets)
 {
-	return poffsets->da1_size >= sizeof(struct nvme_ocp_header_in_da1);
+	return poffsets->da_size[0] >= sizeof(struct nvme_ocp_header_in_da1);
 }
+
+/* Caller must have checked telemetry_da1_header_present() */
+static __u16 telemetry_da1_major_version(const struct ocp_telemetry_logs *logs,
+		struct nvme_ocp_telemetry_offsets *poffsets)
+{
+	__u8 *pda1_header_offset = logs->telemetry + poffsets->da_start[0];
+	struct nvme_ocp_header_in_da1 *pda1_header =
+		(struct nvme_ocp_header_in_da1 *)pda1_header_offset;
+
+	return le16_to_cpu(pda1_header->major_version);
+}
+
+static const char * const telemetry_da_stats[] = {
+	STR_DA_1_STATS, STR_DA_2_STATS, STR_DA_3_STATS, STR_DA_4_STATS,
+};
+
+static const char * const telemetry_da_event_fifos[] = {
+	STR_DA_1_EVENT_FIFO_INFO, STR_DA_2_EVENT_FIFO_INFO,
+	STR_DA_3_EVENT_FIFO_INFO, STR_DA_4_EVENT_FIFO_INFO,
+};
+
+/* Indexed by data area - 1 for each area telemetry_da_extent() accepts */
+_Static_assert(ARRAY_SIZE(telemetry_da_stats) == DATA_AREA_4,
+	       "telemetry_da_stats needs one entry per data area");
+_Static_assert(ARRAY_SIZE(telemetry_da_event_fifos) == DATA_AREA_4,
+	       "telemetry_da_event_fifos needs one entry per data area");
 
 int parse_event_fifos(const struct ocp_telemetry_logs *logs,
 	struct json_object *root, struct nvme_ocp_telemetry_offsets *poffsets,
@@ -1700,13 +1782,20 @@ int parse_event_fifos(const struct ocp_telemetry_logs *logs,
 	if (!telemetry_da1_header_present(poffsets))
 		return 0;
 
+	__u64 da_start, da_size;
+
+	if (!telemetry_da_extent(poffsets, poffsets->data_area, &da_start, &da_size)) {
+		nvme_show_error("Unsupported Data Area:[%d]", poffsets->data_area);
+		return -1;
+	}
+
 	__cleanup_json_object struct json_object *pevent_fifos_object = NULL;
 
 	if (root != NULL)
 		pevent_fifos_object = json_create_object();
 
-	__u8 *pda1_header_offset = logs->telemetry + poffsets->da1_start_offset;//512
-	__u8 *pda2_offset = logs->telemetry + poffsets->da2_start_offset;
+	__u8 *pda1_header_offset = logs->telemetry + poffsets->da_start[0];//512
+	__u8 *pda_offset = logs->telemetry + da_start;
 	struct nvme_ocp_header_in_da1 *pda1_header = (struct nvme_ocp_header_in_da1 *)
 		pda1_header_offset;
 	struct nvme_ocp_event_fifo_data event_fifo[MAX_NUM_FIFOS];
@@ -1725,10 +1814,9 @@ int parse_event_fifos(const struct ocp_telemetry_logs *logs,
 		if (event_fifo[fifo_no].event_fifo_da == poffsets->data_area) {
 			__u64 start_dw = event_fifo[fifo_no].event_fifo_start;
 			__u64 size_dw = event_fifo[fifo_no].event_fifo_size;
-			__u64 da_dw = ((poffsets->data_area == 1) ?
-				poffsets->da1_size : poffsets->da2_size) / SIZE_OF_DWORD;
-			__u64 fifo_offset, fifo_size;
-			__u8 *pfifo_start = NULL;
+			__u64 da_dw = da_size / SIZE_OF_DWORD;
+			__u64 fifo_size;
+			__u8 *pfifo_start;
 
 			if (start_dw > da_dw || size_dw > da_dw - start_dw) {
 				nvme_show_error(
@@ -1736,17 +1824,8 @@ int parse_event_fifos(const struct ocp_telemetry_logs *logs,
 					fifo_no + 1);
 				return -1;
 			}
-			fifo_offset = start_dw * SIZE_OF_DWORD;
 			fifo_size = size_dw * SIZE_OF_DWORD;
-
-			if (event_fifo[fifo_no].event_fifo_da == 1)
-				pfifo_start = pda1_header_offset + fifo_offset;
-			else if (event_fifo[fifo_no].event_fifo_da == 2)
-				pfifo_start = pda2_offset + fifo_offset;
-			else {
-				nvme_show_error("Unsupported Data Area:[%d]", poffsets->data_area);
-				return -1;
-			}
+			pfifo_start = pda_offset + start_dw * SIZE_OF_DWORD;
 
 			int status = parse_event_fifo(logs, fifo_no,
 						      pfifo_start,
@@ -1762,8 +1841,7 @@ int parse_event_fifos(const struct ocp_telemetry_logs *logs,
 
 	if (pevent_fifos_object != NULL && root != NULL) {
 		json_object_add_value_array(root,
-			poffsets->data_area == 1 ? STR_DA_1_EVENT_FIFO_INFO :
-						   STR_DA_2_EVENT_FIFO_INFO,
+			telemetry_da_event_fifos[poffsets->data_area - 1],
 			pevent_fifos_object);
 		pevent_fifos_object = NULL;
 	}
@@ -1850,7 +1928,7 @@ static __u32 get_le_field(const __u8 *p, unsigned int size)
 	return value;
 }
 
-/* Scope fields by offset into the context data (OCP 2.7 section 4.9.12) */
+/* Scope fields by offset into the context data (OCP 2.7+ section 4.9.12) */
 static const struct {
 	__u16 stat_id;
 	const char *name;
@@ -1861,6 +1939,7 @@ static const struct {
 	{ CONTROLLER_ID_CONTEXT_ID, STR_CONTEXT_CONTROLLER_ID, 6, 2 },
 	{ QUEUE_ID_CONTEXT_ID,      STR_CONTEXT_CONTROLLER_ID, 4, 2 },
 	{ QUEUE_ID_CONTEXT_ID,      STR_CONTEXT_QUEUE_ID,      6, 2 },
+	{ FDP_CONTEXT_ID,           STR_CONTEXT_RECLAIM_UNIT_HANDLE, 6, 2 },
 };
 
 static const struct {
@@ -1878,7 +1957,12 @@ static const struct {
 
 static bool is_context_scope_id(__u16 id)
 {
-	return id >= NAMESPACE_ID_CONTEXT_ID && id <= QUEUE_ID_CONTEXT_ID;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(context_scope_fields); i++)
+		if (context_scope_fields[i].stat_id == id)
+			return true;
+	return false;
 }
 
 static bool is_context_statistic(struct nvme_ocp_telemetry_statistic_descriptor *d)
@@ -1888,7 +1972,7 @@ static bool is_context_statistic(struct nvme_ocp_telemetry_statistic_descriptor 
 }
 
 static void print_statistics(const struct ocp_telemetry_logs *logs,
-			     __u8 *pstats, unsigned int size,
+			     __u8 *pstats, __u64 size,
 			     struct json_object *array,
 			     FILE *fp, bool encapsulated, const char *where);
 
@@ -2014,12 +2098,13 @@ out:
  * first reserved identifier or the first descriptor that does not fit.
  */
 static void print_statistics(const struct ocp_telemetry_logs *logs,
-			     __u8 *pstats, unsigned int size,
+			     __u8 *pstats, __u64 size,
 			     struct json_object *array,
 			     FILE *fp, bool encapsulated, const char *where)
 {
 	struct nvme_ocp_telemetry_statistic_descriptor *pstatistic_entry;
-	unsigned int offset = 0, left, data_size;
+	uint64_t offset = 0, left;
+	unsigned int data_size;
 	__u16 id;
 
 	/* Sizes are in Dwords, so the identifier always fits */
@@ -2032,23 +2117,28 @@ static void print_statistics(const struct ocp_telemetry_logs *logs,
 		if (id == STATISTICS_RESERVED_ID)
 			break;
 		if (left < sizeof(*pstatistic_entry)) {
-			nvme_show_error("Invalid statistic at offset 0x%x of %s: "
-					"descriptor needs %zu bytes, %u left",
-					offset, where, sizeof(*pstatistic_entry), left);
+			nvme_show_error(
+				"Invalid statistic at offset 0x%" PRIx64
+				" of %s: descriptor needs %zu bytes, "
+				"%" PRIu64 " left",
+				offset, where, sizeof(*pstatistic_entry), left);
 			break;
 		}
 		data_size = le16_to_cpu(pstatistic_entry->statistic_data_size) * SIZE_OF_DWORD;
 		if (left - sizeof(*pstatistic_entry) < data_size) {
-			nvme_show_error("Invalid statistic at offset 0x%x of %s: "
-					"Statistic ID 0x%x declares %u data bytes, %zu left",
-					offset, where, id, data_size,
-					left - sizeof(*pstatistic_entry));
+			nvme_show_error(
+				"Invalid statistic at offset 0x%" PRIx64
+				" of %s: Statistic ID 0x%x declares %u data bytes, "
+				"%" PRIu64 " left",
+				offset, where, id, data_size,
+				left - sizeof(*pstatistic_entry));
 			break;
 		}
 		if (encapsulated && is_context_statistic(pstatistic_entry))
-			nvme_show_error("Invalid statistic at offset 0x%x of %s: "
-					"Context Statistic Descriptor 0x%x does not nest",
-					offset, where, id);
+			nvme_show_error(
+				"Invalid statistic at offset 0x%" PRIx64
+				" of %s: Context Statistic Descriptor 0x%x does not nest",
+				offset, where, id);
 
 		print_statistic(logs, pstatistic_entry, array, NULL, fp,
 				encapsulated);
@@ -2091,28 +2181,20 @@ int parse_statistics(const struct ocp_telemetry_logs *logs,
 	if (!telemetry_da1_header_present(poffsets))
 		return 0;
 
-	__u8 *pda1_ocp_header_offset = logs->telemetry + poffsets->header_size;//512
 	struct nvme_ocp_header_in_da1 *pda1_header =
-		(struct nvme_ocp_header_in_da1 *)pda1_ocp_header_offset;
-	__u64 start_dw, size_dw, da_dw;
-	__u8 *pda_offset = NULL;
+		(struct nvme_ocp_header_in_da1 *)(logs->telemetry + poffsets->da_start[0]);
+	__u64 da_start, da_size, da_dw, start_dw, size_dw;
 	char where[16];
 
-	//Data is present in the form of DWORDS, So multiplying with sizeof(DWORD)
-	if (poffsets->data_area == 1) {
-		start_dw = le64_to_cpu(pda1_header->da1_statistic_start);
-		size_dw = le64_to_cpu(pda1_header->da1_statistic_size);
-		da_dw = poffsets->da1_size / SIZE_OF_DWORD;
-		pda_offset = pda1_ocp_header_offset;
-	} else if (poffsets->data_area == 2) {
-		start_dw = le64_to_cpu(pda1_header->da2_statistic_start);
-		size_dw = le64_to_cpu(pda1_header->da2_statistic_size);
-		da_dw = poffsets->da2_size / SIZE_OF_DWORD;
-		pda_offset = logs->telemetry + poffsets->da2_start_offset;
-	} else {
+	if (!telemetry_da_extent(poffsets, poffsets->data_area, &da_start, &da_size)) {
 		nvme_show_error("Unsupported Data Area:[%d]", poffsets->data_area);
 		return -1;
 	}
+
+	//Data is present in the form of DWORDS, So multiplying with sizeof(DWORD)
+	start_dw = le64_to_cpu(pda1_header->da_statistic[poffsets->data_area - 1].start);
+	size_dw = le64_to_cpu(pda1_header->da_statistic[poffsets->data_area - 1].size);
+	da_dw = da_size / SIZE_OF_DWORD;
 
 	/* With no statistics, the start is never used */
 	if (!size_dw) {
@@ -2126,12 +2208,12 @@ int parse_statistics(const struct ocp_telemetry_logs *logs,
 	struct json_object *pstats_array = ((root != NULL) ? json_create_array() : NULL);
 
 	snprintf(where, sizeof(where), "Data Area %d", poffsets->data_area);
-	print_statistics(logs, pda_offset + start_dw * SIZE_OF_DWORD, size_dw * SIZE_OF_DWORD,
-			 pstats_array, fp, false, where);
+	print_statistics(logs, logs->telemetry + da_start + start_dw * SIZE_OF_DWORD,
+			 size_dw * SIZE_OF_DWORD, pstats_array, fp, false, where);
 
 	if (root != NULL && pstats_array != NULL)
 		json_object_add_value_array(root,
-			poffsets->data_area == 1 ? STR_DA_1_STATS : STR_DA_2_STATS,
+			telemetry_da_stats[poffsets->data_area - 1],
 			pstats_array);
 
 	return 0;
@@ -2148,6 +2230,149 @@ static void parse_log_page_header(const struct ocp_telemetry_logs *logs,
 		generic_structure_parser(logs->telemetry,
 			host_log_page_header,
 			ARRAY_SIZE(host_log_page_header), pobject, 0, fp);
+}
+
+static void print_section_title(FILE *fp, const char *title)
+{
+	fprintf(fp, STR_LINE);
+	fprintf(fp, "%s\n", title);
+	fprintf(fp, STR_LINE);
+}
+
+/* Decodes as text to @fp, or into @root when @fp is NULL */
+static int decode_data_area(const struct ocp_telemetry_logs *logs,
+			    struct json_object *root,
+			    struct nvme_ocp_telemetry_offsets *poffsets, int da, FILE *fp)
+{
+	int status;
+
+	poffsets->data_area = da;
+	if (fp)
+		print_section_title(fp, telemetry_da_stats[da - 1]);
+
+	status = parse_statistics(logs, root, poffsets, fp);
+	if (status) {
+		nvme_show_error("status: %d", status);
+		return -1;
+	}
+
+	if (fp)
+		print_section_title(fp, telemetry_da_event_fifos[da - 1]);
+	if (parse_event_fifos(logs, root, poffsets, fp))
+		return -1;
+
+	return 0;
+}
+
+/*
+ * Returns true if the DA1 header is present, is OCP 2.8 or later, and its
+ * Telemetry Log Info (TELDF-69) marks Data Areas 3 and 4 as partly or fully
+ * human readable.
+ */
+static bool telemetry_vendor_data_decodable(const struct ocp_telemetry_logs *logs,
+					    struct nvme_ocp_telemetry_offsets *poffsets)
+{
+	struct nvme_ocp_header_in_da1 *pda1_header;
+
+	if (!telemetry_da1_header_present(poffsets))
+		return false;
+
+	if (telemetry_da1_major_version(logs, poffsets) <
+	    OCP_TELEMETRY_DA1_V2_8) {
+		if (!nvme_args.quiet)
+			fprintf(stderr,
+				"NOTE: Telemetry log predates OCP 2.8; Data Areas 3 and 4 are not decoded.\n");
+		return false;
+	}
+
+	pda1_header = (struct nvme_ocp_header_in_da1 *)
+		(logs->telemetry + poffsets->da_start[0]);
+
+	switch (pda1_header->telemetry_log_info &
+		(OCP_TELEMETRY_LOG_INFO_TVDPHR | OCP_TELEMETRY_LOG_INFO_TVDFHR)) {
+	case 0:
+		if (!nvme_args.quiet)
+			fprintf(stderr,
+				"NOTE: Telemetry Log Info reports no human readable data in Data Areas 3 and 4.\n");
+		return false;
+	case OCP_TELEMETRY_LOG_INFO_TVDPHR:
+		if (nvme_args.verbose)
+			fprintf(stderr,
+				"NOTE: Data Areas 3 and 4 are only partly human readable.\n");
+		return true;
+	case OCP_TELEMETRY_LOG_INFO_TVDFHR:
+		return true;
+	default:
+		if (!nvme_args.quiet)
+			fprintf(stderr,
+				"WARNING: Telemetry Log Info reports Data Areas 3 and 4 as both partly and fully human readable; decoding them.\n");
+		return true;
+	}
+}
+
+/*
+ * The Latency Monitor Debug log page (CAh) sets these header fields to
+ * fixed values (LMDLOG-4, TELDF-6, TELDF-7, TELDF-73). A log that differs
+ * is still decoded.
+ */
+static void check_lm_debug_header(const struct ocp_telemetry_logs *logs,
+				  struct nvme_ocp_telemetry_offsets *poffsets)
+{
+	struct nvme_ocp_telemetry_host_initiated_header *hdr =
+		(void *)logs->telemetry;
+	struct nvme_ocp_header_in_da1 *pda1_header;
+	const __u8 *rid = (const __u8 *)&hdr->reason_id;
+	size_t i;
+
+	if (hdr->host_initiated_scope != 0x01)
+		fprintf(stderr, "WARNING: Latency Monitor Debug log: Telemetry "
+			"Host-Initiated Scope is %02Xh, not 01h.\n",
+			hdr->host_initiated_scope);
+	if (hdr->host_initiated_data_available ||
+	    hdr->ctrl_initiated_gen_number)
+		fprintf(stderr, "WARNING: Latency Monitor Debug log: Telemetry "
+			"Controller-Initiated Data Available or Generation Number "
+			"is not cleared.\n");
+	for (i = 0; i < sizeof(hdr->reason_id) && !rid[i]; i++)
+		;
+	if (i < sizeof(hdr->reason_id))
+		fprintf(stderr, "WARNING: Latency Monitor Debug log: Reason "
+			"Identifier is not cleared.\n");
+
+	if (!telemetry_da1_header_present(poffsets))
+		return;
+
+	pda1_header = (struct nvme_ocp_header_in_da1 *)
+		(logs->telemetry + poffsets->da_start[0]);
+	if (pda1_header->log_address != OCP_LID_LMLOG_DEBUG)
+		fprintf(stderr, "WARNING: Latency Monitor Debug log: Log Address "
+			"is %02Xh, not CAh.\n", pda1_header->log_address);
+	if (pda1_header->num_telemetry_profiles_supported != 0xFF ||
+	    pda1_header->telemetry_profile_selected != 0xFF)
+		fprintf(stderr, "WARNING: Latency Monitor Debug log: Number "
+			"Telemetry Profiles Supported and Telemetry Profile "
+			"Selected are not FFh.\n");
+}
+
+/* The DA1 header Major Version selects the Reason Identifier layout */
+static void parse_reason_identifier(const struct ocp_telemetry_logs *logs,
+				    struct nvme_ocp_telemetry_offsets *poffsets,
+				    struct json_object *obj, FILE *fp)
+{
+	__u8 *rid = logs->telemetry +
+		offsetof(struct nvme_ocp_telemetry_host_initiated_header,
+			 reason_id);
+
+	if (telemetry_da1_header_present(poffsets) &&
+	    telemetry_da1_major_version(logs, poffsets) >=
+	    OCP_TELEMETRY_DA1_V2_8)
+		generic_structure_parser(rid, reason_identifier_v2_8,
+					 ARRAY_SIZE(reason_identifier_v2_8),
+					 obj, 0, fp);
+	else
+		generic_structure_parser(rid, reason_identifier,
+					 ARRAY_SIZE(reason_identifier),
+					 obj, 0, fp);
 }
 
 int print_ocp_telemetry_normal(const struct ocp_telemetry_logs *logs,
@@ -2172,24 +2397,6 @@ int print_ocp_telemetry_normal(const struct ocp_telemetry_logs *logs,
 		}
 	}
 
-	fprintf(fp, STR_LINE);
-	fprintf(fp, "%s\n", STR_LOG_PAGE_HEADER);
-	fprintf(fp, STR_LINE);
-	parse_log_page_header(logs, NULL, fp);
-	fprintf(fp, STR_LINE);
-	fprintf(fp, "%s\n", STR_REASON_IDENTIFIER);
-	fprintf(fp, STR_LINE);
-	__u8 *preason_identifier_offset = logs->telemetry +
-		offsetof(struct nvme_ocp_telemetry_host_initiated_header,
-			 reason_id);
-
-	generic_structure_parser(preason_identifier_offset, reason_identifier,
-		ARRAY_SIZE(reason_identifier), NULL, 0, fp);
-
-	fprintf(fp, STR_LINE);
-	fprintf(fp, "%s\n", STR_TELEMETRY_HOST_DATA_BLOCK_1);
-	fprintf(fp, STR_LINE);
-
 	//Set DA to 1 and get offsets
 	struct nvme_ocp_telemetry_offsets offsets = { 0 };
 
@@ -2201,17 +2408,26 @@ int print_ocp_telemetry_normal(const struct ocp_telemetry_logs *logs,
 	get_telemetry_das_offset_and_size(ptelemetry_common_header, logs->telemetry_size,
 					  &offsets);
 
+	print_section_title(fp, STR_LOG_PAGE_HEADER);
+	parse_log_page_header(logs, NULL, fp);
+	print_section_title(fp, STR_REASON_IDENTIFIER);
+	parse_reason_identifier(logs, &offsets, NULL, fp);
+
+	print_section_title(fp, STR_TELEMETRY_HOST_DATA_BLOCK_1);
+
+	if (ptelemetry_common_header->log_id == OCP_LID_LMLOG_DEBUG)
+		check_lm_debug_header(logs, &offsets);
+
 	__u8 *pda1_header_offset = logs->telemetry +
-		offsets.da1_start_offset;//512
+		offsets.da_start[0];//512
 
 	if (telemetry_da1_header_present(&offsets)) {
-		generic_structure_parser(
+		versioned_structure_parser(
 			pda1_header_offset, ocp_header_in_da1,
-			ARRAY_SIZE(ocp_header_in_da1), NULL, 0, fp);
+			ARRAY_SIZE(ocp_header_in_da1), NULL, 0,
+			telemetry_da1_major_version(logs, &offsets), fp);
 
-		fprintf(fp, STR_LINE);
-		fprintf(fp, "%s\n", STR_SMART_HEALTH_INFO);
-		fprintf(fp, STR_LINE);
+		print_section_title(fp, STR_SMART_HEALTH_INFO);
 		__u8 *pda1_smart_offset = pda1_header_offset +
 			offsetof(struct nvme_ocp_header_in_da1,
 				 smart_health_info);
@@ -2220,9 +2436,7 @@ int print_ocp_telemetry_normal(const struct ocp_telemetry_logs *logs,
 		generic_structure_parser(pda1_smart_offset, smart,
 			ARRAY_SIZE(smart), NULL, 0, fp);
 
-		fprintf(fp, STR_LINE);
-		fprintf(fp, "%s\n", STR_SMART_HEALTH_INTO_EXTENDED);
-		fprintf(fp, STR_LINE);
+		print_section_title(fp, STR_SMART_HEALTH_INTO_EXTENDED);
 		__u8 *pda1_smart_ext_offset = pda1_header_offset +
 			offsetof(struct nvme_ocp_header_in_da1,
 				 smart_health_info_extended);
@@ -2232,47 +2446,13 @@ int print_ocp_telemetry_normal(const struct ocp_telemetry_logs *logs,
 			ARRAY_SIZE(smart_extended), NULL, 0, fp);
 	}
 
-	fprintf(fp, STR_LINE);
-	fprintf(fp, "%s\n", STR_DA_1_STATS);
-	fprintf(fp, STR_LINE);
+	for (int da = DATA_AREA_1; da <= options->data_area; da++) {
+		if (da == DATA_AREA_3 && !telemetry_vendor_data_decodable(logs, &offsets))
+			break;
 
-	status = parse_statistics(logs, NULL, &offsets, fp);
-	if (status != 0) {
-		nvme_show_error("status: %d", status);
-		status = -1;
-		goto out;
-	}
-
-	fprintf(fp, STR_LINE);
-	fprintf(fp, "%s\n", STR_DA_1_EVENT_FIFO_INFO);
-	fprintf(fp, STR_LINE);
-	status = parse_event_fifos(logs, NULL, &offsets, fp);
-	if (status != 0) {
-		status = -1;
-		goto out;
-	}
-
-	//Set the DA to 2
-	if (options->data_area >= DATA_AREA_2) {
-		offsets.data_area = 2;
-		fprintf(fp, STR_LINE);
-		fprintf(fp, "%s\n", STR_DA_2_STATS);
-		fprintf(fp, STR_LINE);
-		status = parse_statistics(logs, NULL, &offsets, fp);
-		if (status != 0) {
-			nvme_show_error("status: %d", status);
-			status = -1;
+		status = decode_data_area(logs, NULL, &offsets, da, fp);
+		if (status)
 			goto out;
-		}
-
-		fprintf(fp, STR_LINE);
-		fprintf(fp, "%s\n", STR_DA_2_EVENT_FIFO_INFO);
-		fprintf(fp, STR_LINE);
-		status = parse_event_fifos(logs, NULL, &offsets, fp);
-		if (status != 0) {
-			status = -1;
-			goto out;
-		}
 	}
 
 	fprintf(fp, STR_LINE);
@@ -2304,16 +2484,6 @@ int print_ocp_telemetry_json(const struct ocp_telemetry_logs *logs,
 	parse_log_page_header(logs, pheader, NULL);
 	json_object_add_value_object(root, STR_LOG_PAGE_HEADER, pheader);
 
-	//"Reason Identifier"
-	preason_identifier = json_create_object();
-
-	__u8 *preason_identifier_offset = logs->telemetry +
-		offsetof(struct nvme_ocp_telemetry_host_initiated_header, reason_id);
-
-	generic_structure_parser(preason_identifier_offset, reason_identifier,
-			     ARRAY_SIZE(reason_identifier), preason_identifier, 0, NULL);
-	json_object_add_value_object(pheader, STR_REASON_IDENTIFIER, preason_identifier);
-
 	struct nvme_ocp_telemetry_offsets offsets = { 0 };
 
 	//Set DA to 1 and get offsets
@@ -2324,15 +2494,25 @@ int print_ocp_telemetry_json(const struct ocp_telemetry_logs *logs,
 	get_telemetry_das_offset_and_size(ptelemetry_common_header, logs->telemetry_size,
 					  &offsets);
 
+	//"Reason Identifier"
+	preason_identifier = json_create_object();
+	parse_reason_identifier(logs, &offsets, preason_identifier, NULL);
+	json_object_add_value_object(pheader, STR_REASON_IDENTIFIER,
+				     preason_identifier);
+
+	if (ptelemetry_common_header->log_id == OCP_LID_LMLOG_DEBUG)
+		check_lm_debug_header(logs, &offsets);
+
 	//"Telemetry Host-Initiated Data Block 1"
-	__u8 *pda1_header_offset = logs->telemetry + offsets.da1_start_offset;//512
+	__u8 *pda1_header_offset = logs->telemetry + offsets.da_start[0];//512
 
 	if (telemetry_da1_header_present(&offsets)) {
 		da1_header = json_create_object();
 
-		generic_structure_parser(
+		versioned_structure_parser(
 			pda1_header_offset, ocp_header_in_da1,
-			ARRAY_SIZE(ocp_header_in_da1), da1_header, 0, NULL);
+			ARRAY_SIZE(ocp_header_in_da1), da1_header, 0,
+			telemetry_da1_major_version(logs, &offsets), NULL);
 		json_object_add_value_object(root,
 					      STR_TELEMETRY_HOST_DATA_BLOCK_1,
 					      da1_header);
@@ -2363,38 +2543,12 @@ int print_ocp_telemetry_json(const struct ocp_telemetry_logs *logs,
 					      ext_smart_obj);
 	}
 
-	//Data Area 1 Statistics
-	status = parse_statistics(logs, root, &offsets, NULL);
-	if (status != 0) {
-		nvme_show_error("status: %d", status);
-		status = -1;
-		goto out;
-	}
-
-	//Data Area 1 Event FIFOs
-	status = parse_event_fifos(logs, root, &offsets, NULL);
-	if (status != 0) {
-		status = -1;
-		goto out;
-	}
-
-	if (options->data_area >= DATA_AREA_2) {
-		//Set the DA to 2
-		offsets.data_area = 2;
-		//Data Area 2 Statistics
-		status = parse_statistics(logs, root, &offsets, NULL);
-		if (status != 0) {
-			nvme_show_error("status: %d", status);
-			status = -1;
+	for (int da = DATA_AREA_1; da <= options->data_area; da++) {
+		if (da == DATA_AREA_3 && !telemetry_vendor_data_decodable(logs, &offsets))
+			break;
+		status = decode_data_area(logs, root, &offsets, da, NULL);
+		if (status)
 			goto out;
-		}
-
-		//Data Area 2 Event FIFOs
-		status = parse_event_fifos(logs, root, &offsets, NULL);
-		if (status != 0) {
-			status = -1;
-			goto out;
-		}
 	}
 
 	if (options->output_file != NULL) {

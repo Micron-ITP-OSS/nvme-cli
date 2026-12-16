@@ -19,7 +19,9 @@
 #include "ocp-print.h"
 #include "ocp-smart-extended-log.h"
 #include "ocp-telemetry-decode.h"
+#include "ocp-types.h"
 #include "ocp-utils.h"
+#include "plugins/cmds-feat/feat-print.h"
 #include "plugins/cmds-log/log-print.h"
 
 #define array_add_obj json_array_add_value_object
@@ -593,6 +595,29 @@ static void json_c3_log(struct libnvme_transport_handle *hdl, struct ssd_latency
 
 	json_object_add_value_uint(root, "Feature Status",
 		log_data->feature_status);
+	json_object_add_value_string(root, "Latency Monitoring Feature",
+		log_data->feature_status & C3_LMFE ? "Enabled" : "Disabled");
+	json_object_add_value_string(root, "Active Latency Mode 1",
+		log_data->feature_status & C3_ALCALM1S ?
+		"Supported" : "Not Supported");
+	json_object_add_value_string(root, "Active Measured Latency",
+		log_data->feature_status & C3_AMLS ?
+		"Supported" : "Not Supported");
+	if (log_page_version == 0x5) {
+		json_object_add_value_string(root,
+			"Host Initiated Telemetry Format",
+			log_data->feature_status & C3_HITFS ?
+			"Supported" : "Not Supported");
+	} else if (log_page_version >= 0x6) {
+		json_object_add_value_string(root,
+			"Latency Monitor Debug Part Human Readable",
+			log_data->feature_status & C3_LMDPHRE ?
+			"Enabled" : "Disabled");
+		json_object_add_value_string(root,
+			"Latency Monitor Debug Full Human Readable",
+			log_data->feature_status & C3_LMDFHRE ?
+			"Enabled" : "Disabled");
+	}
 	json_object_add_value_uint(root, "Active Bucket Timer",
 		C3_ACTIVE_BUCKET_TIMER_INCREMENT *
 		le16_to_cpu(log_data->active_bucket_timer));
@@ -867,6 +892,28 @@ static void json_c4_log(struct ocp_device_capabilities_log_page *log_data)
 		json_object_add_value_int(root, "FIPS 140 Validation", fips);
 		json_object_add_value_string(root, "FIPS 140 Validation Status",
 					     ocp_c4_fips_140_status(fips));
+	}
+	if (log_page_version >= 0x3) {
+		char events[C4_INJECTABLE_EVENTS_STR_LEN];
+		__u16 format = le16_to_cpu(log_data->tel_lm_data_format_support);
+
+		ocp_c4_injectable_events_str(log_data, events, sizeof(events));
+		json_object_add_value_string(root, "Injectable Event Support Bitmap", events);
+		json_object_add_value_int(root,
+					  "Telemetry and Latency Monitoring Data Format Support",
+					  format);
+		json_object_add_value_string(root, "Latency Monitor Debug Full Human Readable",
+					     format & C4_DCLP15_LMDFHRS ?
+					     "Supported" : "Not Supported");
+		json_object_add_value_string(root, "Latency Monitor Debug Part Human Readable",
+					     format & C4_DCLP15_LMDPHRS ?
+					     "Supported" : "Not Supported");
+		json_object_add_value_string(root, "Telemetry Vendor Data Full Human Readable",
+					     format & C4_DCLP15_TVDFHRSPT ?
+					     "Supported" : "Not Supported");
+		json_object_add_value_string(root, "Telemetry Vendor Data Part Human Readable",
+					     format & C4_DCLP15_TVDPHRSPT ?
+					     "Supported" : "Not Supported");
 	}
 	json_object_add_value_int(root, "Log Page Version", log_page_version);
 
@@ -1459,6 +1506,24 @@ static void json_persistent_event_log(void *pevent_log_info, __u8 action,
 	json_print(r);
 }
 
+static void json_telemetry_profile_feature(__u64 result, __u8 sel)
+{
+	struct json_object *root = json_create_object();
+	__u32 dw0 = (__u32)result;
+
+	json_object_add_value_string(root, "Select",
+				     nvme_select_to_string(sel));
+	obj_add_uint64(root, "Value", result);
+	obj_add_uint(root, "Telemetry Profile Selected",
+		     OCP_GET(dw0, TEL_PROFILE_TPS));
+	obj_add_uint(root, "Telemetry Vendor Data Full Human Readable",
+		     OCP_GET(dw0, TEL_PROFILE_TVDFHRSS));
+
+	json_print_object(root, NULL);
+	printf("\n");
+	json_free_object(root);
+}
+
 static struct ocp_print_ops json_print_ops = {
 	.hwcomp_log = json_hwcomp_log,
 	.fw_act_history = json_fw_activation_history,
@@ -1471,6 +1536,7 @@ static struct ocp_print_ops json_print_ops = {
 	.c4_log = json_c4_log,
 	.c9_log = json_c9_log,
 	.c7_log = json_c7_log,
+	.telemetry_profile_feature = json_telemetry_profile_feature,
 };
 
 struct ocp_print_ops *ocp_get_json_print_ops(nvme_print_flags_t flags)

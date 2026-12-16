@@ -49,6 +49,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 /// Latency Monitor Log
 
+/* OCP 2.8 makes the log 4096 bytes, but bytes 4095:512 are reserved. */
 #define C3_LATENCY_MON_LOG_BUF_LEN		0x200
 
 static const __u8 lat_mon_guid[GUID_LEN] = {
@@ -71,8 +72,19 @@ struct __packed feature_latency_monitor {
 	__le16 debug_log_trigger_enable;
 	__u8 discard_debug_log;
 	__u8 latency_monitor_feature_enable;
-	__u8 reserved[4083];
+	__u8 lm_config_extended;
+	__u8 reserved[4082];
 };
+
+_Static_assert(sizeof(struct feature_latency_monitor) == 4096,
+	"feature_latency_monitor is not 4096 bytes");
+_Static_assert(offsetof(struct feature_latency_monitor,
+			lm_config_extended) == 13,
+	"lm_config_extended is not at byte 13");
+
+/* Latency Monitoring Configuration Extended (LMDS-12) */
+#define C5_LMCONFIGE_FHRC	(1 << 0)
+#define C5_LMCONFIGE_PHRC	(1 << 1)
 
 struct erri_entry {
 	__u8 flags;
@@ -197,9 +209,34 @@ static const char *save = "Specifies that the controller shall save the attribut
 static const char *enable_ieee1667_silo = "enable IEEE1667 silo";
 static const char *raw_use = "use binary output";
 
-static int get_c3_log_page(struct libnvme_transport_handle *hdl, char *format, bool uuid)
+/* Read the C3h log into @data and check its GUID. */
+static int ocp_read_c3_log(struct libnvme_transport_handle *hdl, __u8 *data,
+			   bool uuid)
 {
 	struct ssd_latency_monitor_log *log_data;
+	int ret;
+
+	ret = ocp_get_log_simple(hdl, OCP_LID_LMLOG, C3_LATENCY_MON_LOG_BUF_LEN,
+				 data, uuid);
+	if (ret) {
+		if (ret > 0)
+			nvme_show_status(ret);
+		nvme_show_error("ERROR : OCP : Unable to read C3 data from buffer");
+		return ret;
+	}
+
+	log_data = (struct ssd_latency_monitor_log *)data;
+	if (memcmp(lat_mon_guid, log_data->log_page_guid, GUID_LEN)) {
+		ocp_show_guid_error("C3", lat_mon_guid,
+				    log_data->log_page_guid);
+		return -1;
+	}
+
+	return 0;
+}
+
+static int get_c3_log_page(struct libnvme_transport_handle *hdl, char *format, bool uuid)
+{
 	nvme_print_flags_t fmt;
 	int ret;
 	__u8 *data;
@@ -216,25 +253,10 @@ static int get_c3_log_page(struct libnvme_transport_handle *hdl, char *format, b
 		return -1;
 	}
 
-	ret = ocp_get_log_simple(hdl, OCP_LID_LMLOG, C3_LATENCY_MON_LOG_BUF_LEN, data, uuid);
+	ret = ocp_read_c3_log(hdl, data, uuid);
+	if (!ret)
+		ocp_c3_log(hdl, (struct ssd_latency_monitor_log *)data, fmt);
 
-	if (!ret) {
-		log_data = (struct ssd_latency_monitor_log *)data;
-
-		if (memcmp(lat_mon_guid, log_data->log_page_guid, GUID_LEN)) {
-			ocp_show_guid_error("C3", lat_mon_guid,
-					    log_data->log_page_guid);
-			ret = -1;
-			goto out;
-		}
-		ocp_c3_log(hdl, log_data, fmt);
-	} else {
-		if (ret > 0)
-			nvme_show_status(ret);
-		nvme_show_error("ERROR : OCP : Unable to read C3 data from buffer");
-	}
-
-out:
 	libnvme_free(data);
 	return ret;
 }
@@ -268,6 +290,28 @@ static int ocp_latency_monitor_log(int argc, char **argv,
 	return ret;
 }
 
+static int ocp_dclp15_support(struct libnvme_transport_handle *hdl, bool uuid,
+			      __u16 *bits);
+
+/*
+ * LMDS-12: the device ignores PHRC or FHRC unless DCLP-15 reports the
+ * matching LMDPHRS or LMDFHRS bit, so warn rather than refuse.
+ */
+static void ocp_check_lmconfige(struct libnvme_transport_handle *hdl,
+				__u8 lmconfige)
+{
+	__u16 dclp15;
+
+	if (ocp_dclp15_support(hdl, true, &dclp15))
+		return;
+	if ((lmconfige & C5_LMCONFIGE_PHRC) && !(dclp15 & C4_DCLP15_LMDPHRS))
+		fprintf(stderr,
+			"WARNING: the device does not support Latency Monitor Debug Part Human Readable and ignores part_human_readable_config\n");
+	if ((lmconfige & C5_LMCONFIGE_FHRC) && !(dclp15 & C4_DCLP15_LMDFHRS))
+		fprintf(stderr,
+			"WARNING: the device does not support Latency Monitor Debug Full Human Readable and ignores full_human_readable_config\n");
+}
+
 int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd, struct plugin *plugin)
 {
 	int err = -1;
@@ -278,6 +322,7 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 	__u32  nsid = NVME_NSID_ALL;
 	struct nvme_id_ctrl ctrl;
 	struct libnvme_passthru_cmd cmd;
+	__u8 lmconfige;
 
 	const char *desc = "Set Latency Monitor feature.";
 	const char *active_bucket_timer_threshold = "This is the value that loads the Active Bucket Timer Threshold.";
@@ -290,6 +335,8 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 	const char *debug_log_trigger_enable = "This is the value that loads into the Debug Log Trigger Enable.";
 	const char *discard_debug_log = "Discard Debug Log.";
 	const char *latency_monitor_feature_enable = "Latency Monitor Feature Enable.";
+	const char *part_hr = "1 makes the Latency Monitor Debug log (CAh) part human readable.";
+	const char *full_hr = "1 makes the Latency Monitor Debug log (CAh) fully human readable.";
 
 	struct config {
 		__u16 active_bucket_timer_threshold;
@@ -302,6 +349,8 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 		__u16 debug_log_trigger_enable;
 		__u8 discard_debug_log;
 		__u8 latency_monitor_feature_enable;
+		__u8 part_hr;
+		__u8 full_hr;
 	};
 
 	struct config cfg = {
@@ -315,6 +364,8 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 		.debug_log_trigger_enable = 0,
 		.discard_debug_log = 0,
 		.latency_monitor_feature_enable = 0x1,
+		.part_hr = 0,
+		.full_hr = 0,
 	};
 
 	OPT_ARGS(opts) = {
@@ -342,12 +393,28 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 		OPT_BYTE("latency_monitor_feature_enable", 'e',
 			 &cfg.latency_monitor_feature_enable,
 			 latency_monitor_feature_enable),
+		OPT_BYTE("part_human_readable_config", 'p', &cfg.part_hr,
+			 part_hr),
+		OPT_BYTE("full_human_readable_config", 'F', &cfg.full_hr,
+			 full_hr),
 		OPT_END()
 	};
 
 	err = parse_and_open(&ctx, &hdl, argc, argv, desc, opts);
 	if (err)
 		return err;
+
+	if (cfg.part_hr > 1 || cfg.full_hr > 1) {
+		nvme_show_error("part_human_readable_config and full_human_readable_config must be 0 or 1");
+		return -EINVAL;
+	}
+	/* LMDATA-1: the device shall not set both LMDPHRE and LMDFHRE. */
+	if (cfg.part_hr && cfg.full_hr) {
+		nvme_show_error("part_human_readable_config and full_human_readable_config cannot both be 1");
+		return -EINVAL;
+	}
+	lmconfige = (cfg.part_hr ? C5_LMCONFIGE_PHRC : 0) |
+		    (cfg.full_hr ? C5_LMCONFIGE_FHRC : 0);
 
 	if (libnvme_transport_handle_is_ns(hdl)) {
 		err = libnvme_get_nsid(hdl, &nsid);
@@ -372,6 +439,10 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 	buf.debug_log_trigger_enable = cpu_to_le16(cfg.debug_log_trigger_enable);
 	buf.discard_debug_log = cfg.discard_debug_log;
 	buf.latency_monitor_feature_enable = cfg.latency_monitor_feature_enable;
+	buf.lm_config_extended = lmconfige;
+
+	if (lmconfige)
+		ocp_check_lmconfige(hdl, lmconfige);
 
 	err = nvme_set_features(hdl, 0, OCP_FID_LM, 1, 0, 0, 0, 0, 0, (void *)&buf,
 			sizeof(struct feature_latency_monitor), &result);
@@ -391,6 +462,7 @@ int ocp_set_latency_monitor_feature(int argc, char **argv, struct command *acmd,
 		       le16_to_cpu(buf.debug_log_trigger_enable));
 		printf("discard debug log: 0x%x\n", buf.discard_debug_log);
 		printf("latency monitor feature enable: 0x%x\n", buf.latency_monitor_feature_enable);
+		printf("latency monitor configuration extended: 0x%x\n", buf.lm_config_extended);
 	}
 
 	return err;
@@ -601,6 +673,33 @@ static int eol_plp_failure_mode(int argc, char **argv, struct command *acmd,
 ///////////////////////////////////////////////////////////////////////////////
 /// Telemetry Log
 
+/* Set up a read of @len bytes at @offset of the @tele_type log page. */
+static int init_telemetry_log_cmd(struct libnvme_passthru_cmd *cmd,
+				  int tele_type, __u64 offset, void *buf,
+				  __u32 len, __u8 uidx)
+{
+	switch (tele_type) {
+	case TELEMETRY_TYPE_HOST:
+		nvme_init_get_log_telemetry_host(cmd, offset, buf, len);
+		break;
+	case TELEMETRY_TYPE_CONTROLLER:
+		nvme_init_get_log_telemetry_ctrl(cmd, offset, buf, len);
+		break;
+	case TELEMETRY_TYPE_LM_DEBUG:
+		nvme_init_get_log(cmd, NVME_NSID_ALL,
+			(enum nvme_cmd_get_log_lid)OCP_LID_LMLOG_DEBUG,
+			NVME_CSI_NVM, buf, len);
+		nvme_init_get_log_lpo(cmd, offset);
+		cmd->cdw14 |= NVME_SET(uidx, LOG_CDW14_UUID);
+		break;
+	default:
+		nvme_show_error("Unknown telemetry type %d", tele_type);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 /*
  * Read the telemetry header and the data areas up to @tele_area into one
  * buffer, which is handed to the caller in @log_out. With @output_file,
@@ -612,6 +711,7 @@ static int get_telemetry_log_page_data(struct libnvme_transport_handle *hdl,
 		int tele_type,
 		bool create,
 		int tele_area,
+		__u8 uidx,
 		const char *output_file,
 		__u8 **log_out,
 		size_t *log_size)
@@ -643,13 +743,12 @@ static int get_telemetry_log_page_data(struct libnvme_transport_handle *hdl,
 		}
 	}
 
-	if (tele_type == TELEMETRY_TYPE_HOST) {
-		if (create)
-			nvme_init_get_log_create_telemetry_host(&cmd, hdr);
-		else
-			nvme_init_get_log_telemetry_host(&cmd, 0, hdr, bs);
+	if (tele_type == TELEMETRY_TYPE_HOST && create) {
+		nvme_init_get_log_create_telemetry_host(&cmd, hdr);
 	} else {
-		nvme_init_get_log_telemetry_ctrl(&cmd, 0, hdr, bs);
+		err = init_telemetry_log_cmd(&cmd, tele_type, 0, hdr, bs, uidx);
+		if (err)
+			return err;
 	}
 	err = libnvme_get_log(hdl, &cmd, false, NVME_LOG_PAGE_PDU_SIZE);
 	if (err < 0) {
@@ -715,10 +814,10 @@ static int get_telemetry_log_page_data(struct libnvme_transport_handle *hdl,
 		 * nvme_get_log_telemetry methods read the log in the largest
 		 * successful chunks, filling the entire specified length.
 		 */
-		if (tele_type == TELEMETRY_TYPE_HOST)
-			nvme_init_get_log_telemetry_host(&cmd, offset, buf, len);
-		else
-			nvme_init_get_log_telemetry_ctrl(&cmd, offset, buf, len);
+		err = init_telemetry_log_cmd(&cmd, tele_type, offset, buf, len,
+					     uidx);
+		if (err)
+			return err;
 		err = libnvme_get_log_dynamic_chunk(hdl, &cmd, false, len);
 		if (err < 0) {
 			nvme_show_error("Failed to fetch the log from drive.");
@@ -905,7 +1004,8 @@ static int load_string_log_file(const char *path, unsigned char **buf,
 static int check_telemetry_log_id(const __u8 *log)
 {
 	if (log[0] != NVME_LOG_LID_TELEMETRY_HOST &&
-	    log[0] != NVME_LOG_LID_TELEMETRY_CTRL) {
+	    log[0] != NVME_LOG_LID_TELEMETRY_CTRL &&
+	    log[0] != OCP_LID_LMLOG_DEBUG) {
 		nvme_show_error("Invalid LogPageId [0x%02X]", log[0]);
 		return -EINVAL;
 	}
@@ -937,6 +1037,55 @@ static int load_telemetry_log_file(const char *path, unsigned char **buf,
 	return 0;
 }
 
+/*
+ * The Latency Monitor Debug log page (CAh) has the telemetry format only
+ * while LMDPHRE or LMDFHRE is set in the C3h log page (LMDLOG-1);
+ * otherwise its format is vendor specific.
+ */
+static int ocp_lm_debug_log_decodable(struct libnvme_transport_handle *hdl,
+				      bool uuid)
+{
+	struct ssd_latency_monitor_log *log_data;
+	__u8 *data;
+	int err;
+
+	data = libnvme_alloc(C3_LATENCY_MON_LOG_BUF_LEN);
+	if (!data) {
+		nvme_show_error("ERROR : OCP : libnvme_alloc : %s", libnvme_strerror(errno));
+		return -ENOMEM;
+	}
+
+	err = ocp_read_c3_log(hdl, data, uuid);
+	if (err) {
+		nvme_show_error("Could not read the C3h log page for the Latency Monitor Debug log format.");
+		goto out;
+	}
+
+	log_data = (struct ssd_latency_monitor_log *)data;
+	if (le16_to_cpu(log_data->log_page_version) < 6 ||
+	    !(log_data->feature_status & (C3_LMDPHRE | C3_LMDFHRE))) {
+		nvme_show_error("The Latency Monitor Debug log page (CAh) is not human readable.\n"
+				"Enable it with set-latency-monitor-feature, or read it with get-log.");
+		err = -EINVAL;
+	}
+
+out:
+	libnvme_free(data);
+	return err;
+}
+
+static const char *telemetry_log_name(int tele_type)
+{
+	switch (tele_type) {
+	case TELEMETRY_TYPE_HOST:
+		return "Host-Initiated";
+	case TELEMETRY_TYPE_CONTROLLER:
+		return "Controller-Initiated";
+	default:
+		return "Latency Monitor Debug";
+	}
+}
+
 static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct plugin *plugin)
 {
 	bool no_uuid_flag = false;
@@ -952,7 +1101,7 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 			"e.g. '-a 3 for Data Areas 1, 2, and 3.'\n"
 			"e.g. '-a 4 for Data Areas 1, 2, 3, and 4.';\n";
 
-	const char *telemetry_type = "Telemetry Type; 'host' or 'controller'\n"
+	const char *telemetry_type = "Telemetry Type; 'host', 'controller' or 'latency-monitor'\n"
 			"('host0' and 'host1' are deprecated);\n"
 			"determined from the log when --telemetry-log is given";
 	const char *hgen = "Have the host tell the controller to generate the report (default 1)";
@@ -961,6 +1110,7 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 	struct argconfig_opt_val tele_types[] = {
 		VAL_ENUM("host", TELEMETRY_TYPE_HOST),
 		VAL_ENUM("controller", TELEMETRY_TYPE_CONTROLLER),
+		VAL_ENUM("latency-monitor", TELEMETRY_TYPE_LM_DEBUG),
 		VAL_ENUM("host0", 0),
 		VAL_ENUM("host1", 1),
 		VAL_END()
@@ -991,6 +1141,7 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 	bool host_behavior_changed = false;
 	bool print_only = false;
 	enum nvme_print_flags fmt;
+	__u8 uidx = 0;
 
 	OPT_ARGS(opts) = {
 		OPT_FILE("telemetry-log",  'l', &opt.telemetry_log,
@@ -1084,13 +1235,12 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 			goto out;
 		logs.telemetry = telemetry_read;
 
-		log_type = logs.telemetry[0] == NVME_LOG_LID_TELEMETRY_CTRL ?
-			   TELEMETRY_TYPE_CONTROLLER : TELEMETRY_TYPE_HOST;
+		/* Each TELEMETRY_TYPE value is the Log Identifier it reads. */
+		log_type = logs.telemetry[0];
 		if (argconfig_given(opts, &tele_type) &&
 		    tele_type != log_type) {
-			nvme_show_error("--telemetry-type does not match the %s-Initiated log in telemetry-log.",
-					log_type == TELEMETRY_TYPE_HOST ?
-					"Host" : "Controller");
+			nvme_show_error("--telemetry-type does not match the %s log in telemetry-log.",
+					telemetry_log_name(log_type));
 			err = -EINVAL;
 			goto out;
 		}
@@ -1110,6 +1260,23 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 			nvme_show_error("Controller-initiated telemetry not supported by device.");
 			err = -ENOTSUP;
 			goto out;
+		}
+
+		if (tele_type == TELEMETRY_TYPE_LM_DEBUG) {
+			tele_log_suffix = "lm-debug.bin";
+
+			err = ocp_lm_debug_log_decodable(hdl, !no_uuid_flag);
+			if (err)
+				goto out;
+
+			if (!no_uuid_flag) {
+				err = ocp_get_uuid_index(hdl, &uidx);
+				if (err || !uidx) {
+					nvme_show_error("ERROR : OCP : No OCP UUID index found");
+					err = err ? err : -ENOENT;
+					goto out;
+				}
+			}
 		}
 
 		if (tele_area == 4) {
@@ -1135,6 +1302,7 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 				tele_type,
 				!!host_gen,
 				tele_area,
+				uidx,
 				print_only ? NULL : file_path_telemetry,
 				&telemetry_fetched,
 				&logs.telemetry_size);
@@ -1152,7 +1320,8 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 		}
 		if (!print_only)
 			nvme_show_result(
-				"telemetry.bin generated. Proceeding with next steps.\n");
+				"%s generated. Proceeding with next steps.\n",
+				tele_log_suffix);
 
 		if (telemetry_fetched) {
 			err = check_telemetry_log_id(telemetry_fetched);
@@ -1198,10 +1367,15 @@ static int ocp_telemetry_log(int argc, char **argv, struct command *acmd, struct
 		logs.string = string_read;
 	}
 
-	if (!print_only)
-		printf("Extracting Telemetry %s Dump (Data Area %d)...\n",
-		       tele_type == TELEMETRY_TYPE_HOST ? "Host" : "Controller",
-		       tele_area);
+	if (!print_only) {
+		if (tele_type == TELEMETRY_TYPE_LM_DEBUG)
+			printf("Extracting Latency Monitor Debug Telemetry (Data Area %d)...\n",
+			       tele_area);
+		else
+			printf("Extracting Telemetry %s Dump (Data Area %d)...\n",
+			       tele_type == TELEMETRY_TYPE_HOST ? "Host" : "Controller",
+			       tele_area);
+	}
 	ocp_show_telemetry_log(&logs, &opt, fmt);
 
 	if (!print_only)
@@ -1397,9 +1571,32 @@ static const __u8 dev_cap_req_guid[GUID_LEN] = {
 static int get_c4_log_page(struct libnvme_transport_handle *hdl, char *format, bool uuid);
 static int ocp_device_capabilities_log(int argc, char **argv, struct command *acmd, struct plugin *plugin);
 
+/* Read the C4h log into @data, C4_DEV_CAP_REQ_LEN bytes, and check its GUID. */
+static int ocp_read_c4_log(struct libnvme_transport_handle *hdl, __u8 *data,
+			   bool uuid)
+{
+	struct ocp_device_capabilities_log_page *log_data =
+		(struct ocp_device_capabilities_log_page *)data;
+	int ret;
+
+	ret = ocp_get_log_simple(hdl, OCP_LID_DCLP, C4_DEV_CAP_REQ_LEN, data,
+				 uuid);
+	if (ret) {
+		nvme_show_error("ERROR : OCP : Unable to read C4 data from buffer");
+		return ret;
+	}
+
+	if (memcmp(dev_cap_req_guid, log_data->log_page_guid, GUID_LEN)) {
+		ocp_show_guid_error("C4", dev_cap_req_guid,
+				    log_data->log_page_guid);
+		return -1;
+	}
+
+	return 0;
+}
+
 static int get_c4_log_page(struct libnvme_transport_handle *hdl, char *format, bool uuid)
 {
-	struct ocp_device_capabilities_log_page *log_data;
 	nvme_print_flags_t fmt;
 	int ret;
 	__u8 *data;
@@ -1416,24 +1613,11 @@ static int get_c4_log_page(struct libnvme_transport_handle *hdl, char *format, b
 		return -1;
 	}
 
-	ret = ocp_get_log_simple(hdl, OCP_LID_DCLP, C4_DEV_CAP_REQ_LEN, data, uuid);
+	ret = ocp_read_c4_log(hdl, data, uuid);
+	if (!ret)
+		ocp_c4_log((struct ocp_device_capabilities_log_page *)data,
+			   fmt);
 
-	if (!ret) {
-		log_data = (struct ocp_device_capabilities_log_page *)data;
-
-		if (memcmp(dev_cap_req_guid, log_data->log_page_guid,
-			   GUID_LEN)) {
-			ocp_show_guid_error("C4", dev_cap_req_guid,
-					    log_data->log_page_guid);
-			ret = -1;
-			goto out;
-		}
-		ocp_c4_log(log_data, fmt);
-	} else {
-		nvme_show_error("ERROR : OCP : Unable to read C4 data from buffer");
-	}
-
-out:
 	libnvme_free(data);
 	return ret;
 }
@@ -1467,10 +1651,38 @@ static int ocp_device_capabilities_log(int argc, char **argv, struct command *ac
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
-/// Set Telemetry Profile (Feature Identifier C8h) Set Feature
+/// Telemetry Profile/Management (Feature Identifier C8h) Set Feature
+
+/*
+ * Report the DCLP-15 Telemetry and Latency Monitoring Data Format Support
+ * bits in @bits. A C4h log page before version 3 defines none.
+ */
+static int ocp_dclp15_support(struct libnvme_transport_handle *hdl, bool uuid,
+			      __u16 *bits)
+{
+	struct ocp_device_capabilities_log_page *log_data;
+	__u8 *data;
+	int err;
+
+	data = (__u8 *)libnvme_alloc(C4_DEV_CAP_REQ_LEN);
+	if (!data) {
+		nvme_show_error("ERROR : OCP : libnvme_alloc : %s", libnvme_strerror(errno));
+		return -ENOMEM;
+	}
+
+	err = ocp_read_c4_log(hdl, data, uuid);
+	if (!err) {
+		log_data = (struct ocp_device_capabilities_log_page *)data;
+		*bits = le16_to_cpu(log_data->log_page_version) >= 3 ?
+			le16_to_cpu(log_data->tel_lm_data_format_support) : 0;
+	}
+
+	libnvme_free(data);
+	return err;
+}
 
 static int ocp_set_telemetry_profile(struct libnvme_transport_handle *hdl,
-				     __u8 tps, bool uuid)
+				     __u32 cdw11, bool uuid)
 {
 	__u64 result;
 	int err;
@@ -1485,14 +1697,12 @@ static int ocp_set_telemetry_profile(struct libnvme_transport_handle *hdl,
 		}
 	}
 
-	err = nvme_set_features(hdl, 0xFFFFFFFF, OCP_FID_TEL_CFG, true, tps, 0, 0,
+	err = nvme_set_features(hdl, 0xFFFFFFFF, OCP_FID_TEL_CFG, true, cdw11, 0, 0,
 			uidx, 0, NULL, 0, &result);
-	if (err) {
+	if (err)
 		nvme_show_err(err, "Set Telemetry Profile");
-	} else {
+	else
 		nvme_show_verbose_result("Successfully Set Telemetry Profile (feature: 0xC8) to below values");
-		printf("Telemetry Profile Select: 0x%x\n", tps);
-	}
 
 	return err;
 }
@@ -1500,23 +1710,30 @@ static int ocp_set_telemetry_profile(struct libnvme_transport_handle *hdl,
 static int ocp_set_telemetry_profile_feature(int argc, char **argv, struct command *acmd,
 					     struct plugin *plugin)
 {
-	const char *desc = "Set Telemetry Profile (Feature Identifier C8h) Set Feature.";
-	const char *tps = "Telemetry Profile Select for device debug data collection";
+	const char *desc = "Set Telemetry Profile/Management (Feature Identifier C8h) Feature.";
+	const char *tps = "Telemetry Profile Select; the profile is unchanged if omitted";
+	const char *hr = "Data Areas 3 and 4: 1 fully human readable, 0 partly if supported";
 	__cleanup_nvme_global_ctx struct libnvme_global_ctx *ctx = NULL;
 	__cleanup_nvme_transport_handle struct libnvme_transport_handle *hdl = NULL;
 	bool no_uuid_flag = false;
+	bool set_tps, set_hr;
+	__u16 dclp15 = 0;
+	__u32 cdw11;
 	int err;
 
 	struct config {
 		__u8 tps;
+		__u8 full_hr;
 	};
 
 	struct config cfg = {
 		.tps = 0,
+		.full_hr = 0,
 	};
 
 	OPT_ARGS(opts) = {
 		OPT_BYTE("telemetry-profile-select", 't', &cfg.tps, tps),
+		OPT_BYTE("full-human-readable", 'F', &cfg.full_hr, hr),
 		OPT_FLAG("no-uuid", 'n', &no_uuid_flag, no_uuid),
 		OPT_END()
 	};
@@ -1525,32 +1742,77 @@ static int ocp_set_telemetry_profile_feature(int argc, char **argv, struct comma
 	if (err)
 		return err;
 
-	if (argconfig_given(opts, &cfg.tps)) {
-		err = ocp_set_telemetry_profile(hdl, cfg.tps, !no_uuid_flag);
-	} else {
-		nvme_show_error("Telemetry Profile Select is a required argument");
-		err = -EINVAL;
+	set_tps = argconfig_given(opts, &cfg.tps);
+	set_hr = argconfig_given(opts, &cfg.full_hr);
+	if (!set_tps && !set_hr) {
+		nvme_show_error("Telemetry Profile Select or Full Human Readable is required");
+		return -EINVAL;
+	}
+	if (cfg.full_hr > 1) {
+		nvme_show_error("Full Human Readable must be 0 or 1");
+		return -EINVAL;
 	}
 
-	return err;
+	if (set_tps)
+		cdw11 = OCP_SET(cfg.tps, TEL_PROFILE_TPS);
+	else
+		cdw11 = OCP_SET(1, TEL_PROFILE_TPS_DISABLE);
+
+	if (set_hr) {
+		/*
+		 * The device aborts TDFHRSFV without TVDFHRSPT (TEL-CFG-SF-19),
+		 * and one older than OCP 2.8 would take TPS Disable as a
+		 * request for profile 0.
+		 */
+		err = ocp_dclp15_support(hdl, !no_uuid_flag, &dclp15);
+		if (err) {
+			nvme_show_error("Could not read the C4h log page for Telemetry Data Format Support");
+			return err;
+		}
+		if (!(dclp15 & C4_DCLP15_TVDFHRSPT)) {
+			nvme_show_error("The device does not support Telemetry Vendor Data Full Human Readable");
+			return -EINVAL;
+		}
+		cdw11 |= OCP_SET(1, TEL_PROFILE_TDFHRSFV) |
+			 OCP_SET(cfg.full_hr, TEL_PROFILE_TDFHRSF);
+	}
+
+	err = ocp_set_telemetry_profile(hdl, cdw11, !no_uuid_flag);
+	if (err)
+		return err;
+
+	if (set_tps)
+		printf("Telemetry Profile Select: 0x%x\n", cfg.tps);
+	else
+		printf("Telemetry Profile Select: not changed\n");
+
+	/* TEL-CFG-SF-18 */
+	if (set_hr)
+		printf("Telemetry Data Areas 3 and 4: %s\n",
+		       cfg.full_hr ? "fully human readable" :
+		       dclp15 & C4_DCLP15_TVDPHRSPT ? "partly human readable" :
+		       "not human readable");
+
+	return 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
-/// Telemetry Profile (Feature Identifier C8h) Get Feature
+/// Telemetry Profile/Management (Feature Identifier C8h) Get Feature
 static int ocp_get_telemetry_profile_feature(int argc, char **argv, struct command *acmd,
 					      struct plugin *plugin)
 {
 	bool no_uuid_flag = false;
-	const char *desc = "Issue Get Feature command (FID: 0xC8) Telemetry Profile";
+	const char *desc = "Issue Get Feature command (FID: 0xC8) Telemetry Profile/Management";
 	const char *sel = "[0-3]: current/default/saved/supported/";
 	const char *nsid = "Byte[04-07]: Namespace Identifier Valid/Invalid/Inactive";
 
 	__cleanup_nvme_global_ctx struct libnvme_global_ctx *ctx = NULL;
 	__cleanup_nvme_transport_handle struct libnvme_transport_handle *hdl = NULL;
 
+	nvme_print_flags_t fmt;
 	__u64 result;
 	int err;
 	bool uuid;
@@ -1579,6 +1841,7 @@ static int ocp_get_telemetry_profile_feature(int argc, char **argv, struct comma
 	if (err)
 		return err;
 
+	fmt = nvme_args.output_flags;
 	uuid = !no_uuid_flag;
 
 	if (uuid) {
@@ -1592,17 +1855,22 @@ static int ocp_get_telemetry_profile_feature(int argc, char **argv, struct comma
 
 	err = nvme_get_features(hdl, cfg.nsid, OCP_FID_TEL_CFG, cfg.sel, 0,
 			uuid_index, NULL, 0, &result);
-	if (!err) {
-		printf("get-feature:0xC8 %s value: %#016"PRIx64"\n",
-		nvme_select_to_string(cfg.sel), (uint64_t)result);
-
-		if (cfg.sel == NVME_GET_FEATURES_SEL_SUPPORTED)
-			nvme_show_select_result(0xC8, result);
-	} else {
+	if (err) {
 		nvme_show_error("Could not get feature: 0xC8");
+		return err;
 	}
 
-	return err;
+	if (cfg.sel == NVME_GET_FEATURES_SEL_SUPPORTED) {
+		if (!(fmt & JSON))
+			printf("get-feature:0xC8 %s value: %#016"PRIx64"\n",
+			       nvme_select_to_string(cfg.sel),
+			       (uint64_t)result);
+		nvme_show_select_result(0xC8, result);
+	} else {
+		ocp_show_telemetry_profile_feature(result, cfg.sel, fmt);
+	}
+
+	return 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2860,7 +3128,7 @@ static struct command ocp_telemetry_str_log_format_cmd = {
 
 static struct command ocp_set_telemetry_profile_feature_cmd = {
 	.name = "set-telemetry-profile",
-	.help = "Set Telemetry Profile Feature",
+	.help = "Set Telemetry Profile/Management Feature",
 	.fn = ocp_set_telemetry_profile_feature,
 };
 
@@ -2926,8 +3194,9 @@ static struct command get_clear_pcie_correctable_error_counters_cmd = {
 
 static struct command ocp_get_telemetry_profile_feature_cmd = {
 	.name = "get-telemetry-profile",
-	.help = "Get Telemetry Profile Feature",
+	.help = "Get Telemetry Profile/Management Feature",
 	.fn = ocp_get_telemetry_profile_feature,
+	.output_formats = NORMAL | JSON,
 };
 
 static struct command ocp_get_persistent_event_log_cmd = {

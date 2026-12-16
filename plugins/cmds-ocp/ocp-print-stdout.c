@@ -17,7 +17,9 @@
 #include "ocp-print.h"
 #include "ocp-smart-extended-log.h"
 #include "ocp-telemetry-decode.h"
+#include "ocp-types.h"
 #include "ocp-utils.h"
+#include "plugins/cmds-feat/feat-print.h"
 #include "plugins/cmds-log/log-print.h"
 
 static struct ocp_print_ops stdout_print_ops;
@@ -278,6 +280,26 @@ static void stdout_c3_log(struct libnvme_transport_handle *hdl, struct ssd_laten
 	       libnvme_transport_handle_get_name(hdl));
 	printf("  Feature Status                     0x%x\n",
 	       log_data->feature_status);
+	printf("    Latency Monitoring Feature                  : %s\n",
+	       log_data->feature_status & C3_LMFE ? "Enabled" : "Disabled");
+	printf("    Active Latency Mode 1                       : %s\n",
+	       log_data->feature_status & C3_ALCALM1S ?
+	       "Supported" : "Not Supported");
+	printf("    Active Measured Latency                     : %s\n",
+	       log_data->feature_status & C3_AMLS ?
+	       "Supported" : "Not Supported");
+	if (log_page_version == 0x5) {
+		printf("    Host Initiated Telemetry Format             : %s\n",
+		       log_data->feature_status & C3_HITFS ?
+		       "Supported" : "Not Supported");
+	} else if (log_page_version >= 0x6) {
+		printf("    Latency Monitor Debug Part Human Readable   : %s\n",
+		       log_data->feature_status & C3_LMDPHRE ?
+		       "Enabled" : "Disabled");
+		printf("    Latency Monitor Debug Full Human Readable   : %s\n",
+		       log_data->feature_status & C3_LMDFHRE ?
+		       "Enabled" : "Disabled");
+	}
 	printf("  Active Bucket Timer                %d min\n",
 	       C3_ACTIVE_BUCKET_TIMER_INCREMENT *
 	       le16_to_cpu(log_data->active_bucket_timer));
@@ -497,6 +519,23 @@ static void stdout_c4_log(struct ocp_device_capabilities_log_page *log_data)
 		printf("  FIPS 140 Validation					: 0x%x\n", fips);
 		printf("    FIPS 140 Validation Status			: %s\n",
 		       ocp_c4_fips_140_status(fips));
+	}
+	if (log_page_version >= 0x3) {
+		char events[C4_INJECTABLE_EVENTS_STR_LEN];
+		__u16 format = le16_to_cpu(log_data->tel_lm_data_format_support);
+
+		ocp_c4_injectable_events_str(log_data, events, sizeof(events));
+		printf("  Injectable Event Support Bitmap			: %s\n", events);
+		printf("  Telemetry and Latency Monitoring Data Format Support : 0x%x\n",
+		       format);
+		printf("    Latency Monitor Debug Full Human Readable	: %s\n",
+		       format & C4_DCLP15_LMDFHRS ? "Supported" : "Not Supported");
+		printf("    Latency Monitor Debug Part Human Readable	: %s\n",
+		       format & C4_DCLP15_LMDPHRS ? "Supported" : "Not Supported");
+		printf("    Telemetry Vendor Data Full Human Readable	: %s\n",
+		       format & C4_DCLP15_TVDFHRSPT ? "Supported" : "Not Supported");
+		printf("    Telemetry Vendor Data Part Human Readable	: %s\n",
+		       format & C4_DCLP15_TVDPHRSPT ? "Supported" : "Not Supported");
 	}
 	printf("  Log Page Version						: 0x%x\n",
 	       log_page_version);
@@ -992,6 +1031,18 @@ static void stdout_persistent_event_log(void *pevent_log_info, __u8 action,
 	}
 }
 
+static void stdout_telemetry_profile_feature(__u64 result, __u8 sel)
+{
+	__u32 dw0 = (__u32)result;
+
+	printf("get-feature:0xC8 %s value: %#016"PRIx64"\n",
+	       nvme_select_to_string(sel), (uint64_t)result);
+	printf("  Telemetry Profile Selected (TPS): %u\n",
+	       OCP_GET(dw0, TEL_PROFILE_TPS));
+	printf("  Telemetry Vendor Data Full Human Readable (TVDFHR): %u\n",
+	       OCP_GET(dw0, TEL_PROFILE_TVDFHRSS));
+}
+
 static struct ocp_print_ops stdout_print_ops = {
 	.hwcomp_log = stdout_hwcomp_log,
 	.fw_act_history = stdout_fw_activation_history,
@@ -1004,6 +1055,7 @@ static struct ocp_print_ops stdout_print_ops = {
 	.c4_log = stdout_c4_log,
 	.c9_log = stdout_c9_log,
 	.c7_log = stdout_c7_log,
+	.telemetry_profile_feature = stdout_telemetry_profile_feature,
 };
 
 struct ocp_print_ops *ocp_get_stdout_print_ops(nvme_print_flags_t flags)
