@@ -15,10 +15,18 @@ static void json_controller_state_data(struct nvme_lm_controller_state_data *dat
 		return;
 	}
 
+	if (len < sizeof(data->hdr)) {
+		nvme_show_error("WARNING: Header truncated");
+		return;
+	}
+	len -= sizeof(data->hdr);
+	len = lm_nvme_controller_state_len(data, len);
+
 	struct json_object *root = json_create_object();
-	struct json_object *nvmecs = json_create_object();
-	struct json_object *iosqs = json_create_array();
-	struct json_object *iocqs = json_create_array();
+	struct json_object *nvmecs, *iosqs, *iocqs;
+	__u16 ver = le16_to_cpu(data->data.hdr.ver);
+	__u16 niosq = le16_to_cpu(data->data.hdr.niosq);
+	__u16 niocq = le16_to_cpu(data->data.hdr.niocq);
 
 	json_object_add_value_uint(root, "version",
 				   le16_to_cpu(data->hdr.ver));
@@ -29,18 +37,33 @@ static void json_controller_state_data(struct nvme_lm_controller_state_data *dat
 	json_object_add_value_uint128(root, "vendor specific size",
 				      le128_to_cpu(data->hdr.vss));
 
+	if (len < sizeof(data->data.hdr))
+		goto print;
+
+	nvmecs = json_create_object();
 	json_object_add_value_object(root, "nvme controller state", nvmecs);
 
-	json_object_add_value_uint(nvmecs, "version",
-				   le16_to_cpu(data->data.hdr.ver));
+	json_object_add_value_uint(nvmecs, "version", ver);
+	/* only version 0 is decoded: version 1 has another layout */
+	if (ver)
+		goto print;
 	json_object_add_value_uint(nvmecs, "number of io submission queues",
-				   le16_to_cpu(data->data.hdr.niosq));
+				   niosq);
 	json_object_add_value_uint(nvmecs, "number of io completion queues",
-				   le16_to_cpu(data->data.hdr.niocq));
+				   niocq);
 
+	/* the queues the data holds */
+	len -= sizeof(data->data.hdr);
+	if (niosq > len / sizeof(data->data.sqs[0]))
+		niosq = len / sizeof(data->data.sqs[0]);
+	len -= niosq * sizeof(data->data.sqs[0]);
+	if (niocq > len / sizeof(data->data.cqs[0]))
+		niocq = len / sizeof(data->data.cqs[0]);
+
+	iosqs = json_create_array();
 	json_object_add_value_array(nvmecs, "io submission queue list", iosqs);
 
-	for (int i = 0; i < data->data.hdr.niosq; i++) {
+	for (int i = 0; i < niosq; i++) {
 		struct nvme_lm_io_submission_queue_data *sq = &data->data.sqs[i];
 		struct json_object *sq_obj = json_create_object();
 
@@ -62,10 +85,12 @@ static void json_controller_state_data(struct nvme_lm_controller_state_data *dat
 		json_array_add_value_object(iosqs, sq_obj);
 	}
 
+	iocqs = json_create_array();
 	json_object_add_value_array(nvmecs, "io completion queue list", iocqs);
 
-	for (int i = 0; i < data->data.hdr.niocq; i++) {
-		struct nvme_lm_io_completion_queue_data *cq = &data->data.cqs[i];
+	for (int i = 0; i < niocq; i++) {
+		struct nvme_lm_io_completion_queue_data *cq =
+			&data->data.cqs[niosq + i];
 		struct json_object *cq_obj = json_create_object();
 
 		json_object_add_value_uint64(cq_obj, "io completion prp entry 1",
@@ -84,6 +109,7 @@ static void json_controller_state_data(struct nvme_lm_controller_state_data *dat
 		json_array_add_value_object(iocqs, cq_obj);
 	}
 
+print:
 	json_print_object(root, NULL);
 	printf("\n");
 	json_free_object(root);

@@ -24,7 +24,8 @@ static void stdout_controller_state_data(struct nvme_lm_controller_state_data *d
 
 	if (sizeof(struct nvme_lm_controller_state_data_header) <= len) {
 		printf("Header:\n");
-		printf("%-45s: 0x%x\n", "Version (VER)", data->hdr.ver);
+		printf("%-45s: 0x%x\n", "Version (VER)",
+		       le16_to_cpu(data->hdr.ver));
 		printf("%-45s: 0x%x\n", "Controller State Attributes (CSATTR)", data->hdr.csattr);
 		if (human)
 			printf("  [0:0] : 0x%x Controller %sSuspended\n",
@@ -35,6 +36,7 @@ static void stdout_controller_state_data(struct nvme_lm_controller_state_data *d
 		       uint128_t_to_string(le128_to_cpu(data->hdr.vss)));
 
 		len -= sizeof(struct nvme_lm_controller_state_data_header);
+		len = lm_nvme_controller_state_len(data, len);
 	} else {
 		nvme_show_error("WARNING: Header truncated");
 		len = 0;
@@ -44,16 +46,21 @@ static void stdout_controller_state_data(struct nvme_lm_controller_state_data *d
 		return;
 
 	if (sizeof(struct nvme_lm_nvme_controller_state_data_header) <= len) {
-		int niosq = data->data.hdr.niosq;
-		int niocq = data->data.hdr.niocq;
+		int ver = le16_to_cpu(data->data.hdr.ver);
+		int niosq = le16_to_cpu(data->data.hdr.niosq);
+		int niocq = le16_to_cpu(data->data.hdr.niocq);
 
 		printf("\nNVMe Controller State Data Structure:\n");
-		printf("%-45s: 0x%x\n", "Version (VER)",
-		       le16_to_cpu(data->data.hdr.ver));
+		printf("%-45s: 0x%x\n", "Version (VER)", ver);
+		/* only version 0 is decoded: version 1 has another layout */
+		if (ver) {
+			nvme_show_error("WARNING: version %d not decoded", ver);
+			return;
+		}
 		printf("%-45s: %d\n", "Number of I/O Submission Queues (NIOSQ)",
-		       le16_to_cpu(niosq));
+		       niosq);
 		printf("%-45s: %d\n", "Number of I/O Completion Queues (NIOCQ)",
-		       le16_to_cpu(niocq));
+		       niocq);
 
 		len -= sizeof(struct nvme_lm_nvme_controller_state_data_header);
 
@@ -67,7 +74,7 @@ static void stdout_controller_state_data(struct nvme_lm_controller_state_data *d
 			__u16 iosqa = le16_to_cpu(sq->iosqa);
 
 			printf("\nNVMe I/O Submission Queue Data [%d]:\n", i);
-			printf("%-45s: 0x%"PRIu64"\n", "PRP Entry 1 (IOSQPRP1)",
+			printf("%-45s: 0x%"PRIx64"\n", "PRP Entry 1 (IOSQPRP1)",
 			       le64_to_cpu(sq->iosqprp1));
 			printf("%-45s: 0x%x\n", "Queue Size (IOSQQSIZE)",
 			       le16_to_cpu(sq->iosqqsize));
@@ -101,21 +108,24 @@ static void stdout_controller_state_data(struct nvme_lm_controller_state_data *d
 			__u32 iocqa = le32_to_cpu(cq->iocqa);
 
 			printf("\nNVMe I/O Completion Queue Data [%d]:\n", i);
-			printf("%-45s: 0x%"PRIu64"\n", "I/O Completion PRP Entry 1 (IOCQPRP1)",
+			printf("%-45s: 0x%"PRIx64"\n",
+			       "I/O Completion PRP Entry 1 (IOCQPRP1)",
 			       le64_to_cpu(cq->iocqprp1));
 			printf("%-45s: 0x%x\n", "I/O Completion Queue Size (IOCQQSIZE)",
 			       le16_to_cpu(cq->iocqqsize));
 			printf("%-45s: 0x%x\n", "I/O Completion Queue Identifier (IOCQQID)",
 			       le16_to_cpu(cq->iocqqid));
-			printf("%-45s: 0x%x\n", "I/O Completion Queue Head Pointer (IOSQHP)",
+			printf("%-45s: 0x%x\n",
+			       "I/O Completion Queue Head Pointer (IOCQHP)",
 			       le16_to_cpu(cq->iocqhp));
-			printf("%-45s: 0x%x\n", "I/O Completion Queue Tail Pointer (IOSQTP)",
+			printf("%-45s: 0x%x\n",
+			       "I/O Completion Queue Tail Pointer (IOCQTP)",
 			       le16_to_cpu(cq->iocqtp));
 			printf("%-45s: 0x%x\n", "I/O Completion Queue Attributes (IOCQA)", iocqa);
 			if (human) {
 				printf("  [31:16] : 0x%x I/O Completion Queue Interrupt Vector "
 				       "(IOCQIV)\n",
-				       NVME_GET(iocqa, LM_IOCQIEN));
+				       NVME_GET(iocqa, LM_IOCQIV));
 				printf("  [2:2] : 0x%x Slot 0 Phase Tag (S0PT)\n",
 				       NVME_GET(iocqa, LM_S0PT));
 				printf("  [1:1] : 0x%x Interrupts %sEnabled (IOCQIEN)\n",

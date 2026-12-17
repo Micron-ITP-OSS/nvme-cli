@@ -463,6 +463,16 @@ static const struct {
 	  .opts = { {}, { "--output-format=column" } } },
 	{ { "netapp", "ontapdevices" },
 	  .opts = { {}, { "--output-format=column" } } },
+	{ { "memblaze", "lat-stats-print" } },
+	{ { "memblaze", "lat-log-print" } },
+	{ { "memblaze", "perf-stats-print-x" } },
+	{ { "micron", "vs-cloud-log" }, .pci = true },
+	{ { "micron", "vs-work-load-log" }, .pci = true },
+	{ { "micron", "vs-vendor-telemetry-log" }, .pci = true },
+	{ { "ocp", "clear-fw-activate-history" },
+	  .opts = { {}, { "--no-uuid" } } },
+	{ { "ocp", "clear-pcie-correctable-errors" }, "--sel",
+	  .opts = { {}, { "--no-uuid" } } },
 };
 
 #define NR_COMMANDS ARRAY_SIZE(commands)
