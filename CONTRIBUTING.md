@@ -23,8 +23,9 @@ new files in the CLI or plugins should carry `GPL-2.0-or-later`.
 
 Types, structs, and enums that directly mirror the NVMe specifications use the
 short `nvme_` (base spec) and `nvmf_` (NVMe-oF spec) prefixes. These live in
-`libnvme/src/nvme/types.h` and `libnvme/src/nvme/cmds.h` and reflect the
-specification naming — they are data-layout definitions, not library API.
+the `nvme-types-*.h` and `nvme-cmds-*.h` headers in `libnvme/src/nvme/` and
+reflect the specification naming — they are data-layout definitions, not
+library API.
 
 ### libnvme public API (`libnvme_` / `libnvmf_`)
 
@@ -53,8 +54,8 @@ You may wish to add a new command or possibly an entirely new plug-in
 for some special extension outside the spec.
 
 Every command (built-in or plugin) is a `struct command`: a name, a help
-string, a callback, and optionally an alias, a `deprecated` flag, or a
-`no_device` flag. A group of commands is registered together with
+string, a callback, and optionally an alias, a `deprecated` flag, or the
+kind of its `device` operand. A group of commands is registered together with
 `plugin_add_group()`, and a named plugin additionally calls
 `register_extension()` once. 
 
@@ -100,10 +101,11 @@ int f(int argc, char **argv, struct command *command, struct plugin *plugin);
 Use `.alias = "other-name"` for an alias, and `.deprecated = true` for a
 deprecated command (the deprecated top-level commands live in the
 `plugins/cmds-deprecated` plugin, built with `-Ddeprecated-cmds=enabled`).
-Set `.no_device = true` for a command that doesn't take a positional
-`<device>` argument (e.g. `nvme list` or `nvme gen-hostnqn`) -- this drops
-`<device>` from its usage line and, when none of a plugin's commands need
-one, from that plugin's `--help` output too.
+Set `.device = COMMAND_NO_DEVICE` for a command that doesn't take a
+positional `<device>` argument (e.g. `nvme list` or `nvme gen-hostnqn`) --
+this drops `<device>` from its usage line and, when none of a plugin's
+commands need one, from that plugin's `--help` output too. With
+`.device = COMMAND_DEVICE_OPTIONAL` the argument is optional.
 
 The `title` passed to `plugin_add_group()` (`"I/O Commands"` above) is the
 heading of the group in `nvme help`. Pass `NULL` for no heading, as plugins
@@ -238,7 +240,7 @@ Take the expected values from the specification of the log page or from a
 real drive, not from what the code prints today, and use non-zero values
 in every field so that a wrong offset shows. Check that the test fails
 when the code is wrong, and run it in an ASan/UBSan build too
-(`meson test -C .build-asan --suite <plugin>`).
+(`meson test -C .build-asan '<plugin> - *'`).
 
 **The device fuzz target** (`tests/fuzz/fuzz-device.c`) runs commands
 against the same mock, with every answer from the fuzzer. A command is
@@ -287,27 +289,32 @@ how to install the completions locally.
 ### Updating the libnvme accessor functions
 
 libnvme exposes auto-generated getter/setter accessor functions for its
-ABI-stable opaque structs. Two sets of accessors are maintained — one for
-common NVMe structs and one for NVMe-oF-specific structs. The split exists so
+ABI-stable opaque structs. Three sets of accessors are maintained — one for
+common NVMe structs, one for NVMe-oF-specific structs and one for the sysfs
+attributes which are read when they are used. The NVMe-oF set is separate so
 that non-fabrics (e.g. embedded or PCIe-only) builds can exclude all fabrics
 code entirely.
 
-| Meson target | Input header | Generated files |
-|---|---|---|
-| `update-common-accessors` | `libnvme/src/nvme/private.h` | `libnvme/src/nvme/accessors.{h,c}`, `libnvme/src/accessors.ld` |
-| `update-fabrics-accessors` | `libnvme/src/nvme/private-fabrics.h` | `libnvme/src/nvme/accessors-fabrics.{h,c}`, `libnvme/src/accessors-fabrics.ld` |
+| Meson target | Input (`libnvme/src/nvme/`) | Generated files | Version script (`libnvme/src/`) |
+|---|---|---|---|
+| `update-common-accessors` | `private.h` | `accessors.{h,c,i}`, `fctx_field_tables.h` | `accessors.ld` |
+| `update-fabrics-accessors` | `private-fabrics.h` | `accessors-fabrics.{h,c,i}` | `accessors-fabrics.ld` |
+| `update-attr-accessors` | `attr_accessors_specs.py` | `attr-accessors.{h,c,i}`, `attr-accessors-{linux,freebsd,win}.c` | `attr-accessors.ld` |
 
-The generated `.h` and `.c` files are committed to the source tree and are
-**not** regenerated during a normal build.
+The generated `.h` and `.c` files are in `libnvme/src/nvme/generated/`, the
+files for the Python bindings (`.i` and `fctx_field_tables.h`) in
+`libnvme/libnvme3/`. They are committed to the source tree and are **not**
+regenerated during a normal build.
 
 #### When to regenerate
 
-Regeneration is needed whenever a `/*!generate-accessors*/` struct in
-`private.h` or `private-fabrics.h` has a member added, removed, or renamed.
+Regeneration is needed whenever a `!generate-accessors` struct in
+`private.h` or `private-fabrics.h` has a member added, removed, or renamed,
+or an entry of `attr_accessors_specs.py` changes.
 
 #### How to regenerate
 
-To regenerate both sets at once:
+To regenerate all sets at once:
 
 ```shell
 $ meson compile -C .build update-accessors
@@ -318,28 +325,26 @@ Or regenerate only one set:
 ```shell
 $ meson compile -C .build update-common-accessors
 $ meson compile -C .build update-fabrics-accessors
+$ meson compile -C .build update-attr-accessors
 ```
 
-The script atomically updates the `.h` and `.c` files when their content
-changes. Commit the updated files afterward:
+The scripts update the generated files when their content changes. Commit
+the updated files afterward:
 
 ```shell
-$ git add libnvme/src/nvme/generated/accessors.h libnvme/src/nvme/generated/accessors.c
-$ git add libnvme/src/nvme/generated/accessors-fabrics.h libnvme/src/nvme/generated/accessors-fabrics.c
+$ git add -u libnvme/src/nvme/generated libnvme/libnvme3
 $ git commit -m "libnvme: regenerate accessors following <struct> changes"
 ```
 
 #### Maintaining the .ld version-script files
 
-The `.ld` files (`libnvme/src/accessors.ld` and
-`libnvme/src/accessors-fabrics.ld`) are GNU linker version scripts that
+The `.ld` files of the table above are GNU linker version scripts that
 control which accessor symbols are exported from the shared library and under
 which ABI version label they were introduced (e.g. `LIBNVME_ACCESSORS_3`,
 `LIBNVMF_ACCESSORS_3`).
 
-These files are **not** updated automatically, because each new symbol must be
-placed in the correct version section by the maintainer. Adding a symbol to an
-already-published version section would break binary compatibility for
+These files are **not** updated automatically: new symbols are added by hand.
+Never remove or change a symbol of a released version, that breaks the
 existing users of the library.
 
 When the generator detects that the symbol list has drifted, it prints a
@@ -353,17 +358,10 @@ WARNING: accessors.ld needs manual attention.
     libnvme_ctrl_set_new_field
 ```
 
-New symbols must be added to a **new** version section that chains the
-previous one. For example, if the current latest section is
-`LIBNVME_ACCESSORS_3`, add:
-
-```
-LIBNVME_ACCESSORS_4 {
-    global:
-        libnvme_ctrl_get_new_field;
-        libnvme_ctrl_set_new_field;
-} LIBNVME_ACCESSORS_3;
-```
+Add new symbols to the existing version section, e.g. `LIBNVME_ACCESSORS_3`,
+although the report suggests a new one. Adding a symbol does not affect
+existing users. The same applies to the symbols in `libnvme.ld` and
+`libnvmf.ld`.
 
 Then commit the updated `.ld` file together with the regenerated source files.
 

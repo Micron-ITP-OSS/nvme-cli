@@ -109,6 +109,14 @@ if [ "$force" = false ] ; then
     fi
 fi
 
+# Sign a throwaway commit object the way git signs the tag, so that a
+# missing key or an unanswered PIN prompt shows up before the docs build.
+echo "checking that git can sign, this may ask for the PIN or a touch"
+if ! git commit-tree -S -m "signing test" "HEAD^{tree}" > /dev/null; then
+    echo "release.sh: git can't sign the release tag" >&2
+    exit 1
+fi
+
 register_cleanup
 
 if [ "$build_doc" = true ]; then
@@ -175,7 +183,13 @@ sed -i -e "0,/[ \t]version: /s/\([ \t]version: \).*/\1\'$ver\',/" meson.build
 git add meson.build
 git commit -s -m "Release $VERSION"
 
-git tag -s -m "Release $VERSION" "$VERSION" || exit 1
+# The signature needs a PIN or a touch in time. Don't throw the release
+# commits away because one was missed.
+until git tag -s -m "Release $VERSION" "$VERSION"; do
+    read -p "Failed to create the tag. Try again? [Yy]" -n 1 -r
+    echo
+    [[ $REPLY =~ ^[Yy]$ ]] || exit 1
+done
 TAGGED=true
 git push --dry-run "$remote" "$VERSION"^{}:master tag "$VERSION"
 

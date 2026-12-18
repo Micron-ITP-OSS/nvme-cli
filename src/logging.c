@@ -4,6 +4,7 @@
 #include <inttypes.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 
@@ -20,10 +21,10 @@
 struct submit_data {
 	struct timeval start;
 	struct timeval end;
+	uint32_t retry_count;
 };
 
 int log_level;
-static struct submit_data sb;
 
 bool is_printable_at_level(int level)
 {
@@ -111,12 +112,18 @@ static void nvme_log_retry(int errnum)
 void *nvme_submit_entry(struct libnvme_transport_handle *hdl,
 		struct libnvme_passthru_cmd *cmd)
 {
-	memset(&sb, 0, sizeof(sb));
+	struct submit_data *sb;
+
+	sb = calloc(1, sizeof(*sb));
+	if (!sb)
+		return NULL;
+
+	sb->retry_count = NVME_DEFAULT_RETRY_COUNT;
 
 	if (log_level >= LIBNVME_LOG_DEBUG)
-		gettimeofday(&sb.start, NULL);
+		gettimeofday(&sb->start, NULL);
 
-	return &sb;
+	return sb;
 }
 
 void nvme_submit_exit(struct libnvme_transport_handle *hdl,
@@ -124,23 +131,27 @@ void nvme_submit_exit(struct libnvme_transport_handle *hdl,
 {
 	struct submit_data *sb = user_data;
 
-	if (log_level >= LIBNVME_LOG_DEBUG) {
+	if (sb && log_level >= LIBNVME_LOG_DEBUG) {
 		gettimeofday(&sb->end, NULL);
 		nvme_show_command(cmd, err);
 		nvme_show_latency(sb->start, sb->end);
 		nvme_show_datum(cmd);
 	}
+	free(sb);
 }
 
 bool nvme_decide_retry(struct libnvme_transport_handle *hdl,
-		struct libnvme_passthru_cmd *cmd, int err)
+		struct libnvme_passthru_cmd *cmd, int err, void *user_data)
 {
-	if (nvme_args.no_retries || !nvme_args.retry_count--)
-		return false;
+	struct submit_data *sb = user_data;
 
 	if (err != -EAGAIN &&
 	    !(err == -EINTR && !shr_sigint_received))
 		return false;
+
+	if (nvme_args.no_retries || !sb || !sb->retry_count)
+		return false;
+	sb->retry_count--;
 
 	nvme_log_retry(-err);
 
@@ -200,14 +211,18 @@ void *nvme_mi_submit_entry(struct libnvme_mi_ep *ep, __u8 type,
 			   const struct nvme_mi_msg_hdr *hdr, size_t hdr_len,
 			   const void *data, size_t data_len)
 {
-	memset(&sb, 0, sizeof(sb));
+	struct submit_data *sb;
+
+	sb = calloc(1, sizeof(*sb));
+	if (!sb)
+		return NULL;
 
 	if (log_level >= LIBNVME_LOG_DEBUG) {
 		nvme_show_req(type, hdr, hdr_len, data, data_len);
-		gettimeofday(&sb.start, NULL);
+		gettimeofday(&sb->start, NULL);
 	}
 
-	return &sb;
+	return sb;
 }
 
 static void nvme_show_resp_admin(const struct nvme_mi_admin_resp_hdr *hdr, size_t hdr_len,
@@ -246,9 +261,11 @@ void nvme_mi_submit_exit(struct libnvme_mi_ep *ep, __u8 type,
 {
 	struct submit_data *sb = user_data;
 
-	if (log_level >= LIBNVME_LOG_DEBUG) {
+	if (sb && log_level >= LIBNVME_LOG_DEBUG) {
 		gettimeofday(&sb->end, NULL);
-		nvme_show_resp(type, hdr, hdr_len, data, data_len);
+		if (hdr_len >= sizeof(struct nvme_mi_admin_resp_hdr))
+			nvme_show_resp(type, hdr, hdr_len, data, data_len);
 		nvme_show_latency(sb->start, sb->end);
 	}
+	free(sb);
 }
