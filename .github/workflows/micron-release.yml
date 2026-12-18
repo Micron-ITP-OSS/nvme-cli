@@ -30,7 +30,9 @@
 #   meson.build links json-c and libwinpthread into the executable when
 #   default_library=static, leaving only genuine system DLLs (kernel32, bcrypt,
 #   ucrtbase) dynamic. The "verify no MinGW runtime deps" step below asserts
-#   that per run rather than taking it on faith.
+#   that per run rather than taking it on faith. libarchive, which the vendor
+#   plugins need to package their logs, is linked in too, built from the
+#   minimal wrap with zlib alone (see the Configure step).
 #
 # Why does a GitHub workflow write to SharePoint?
 #   The TACT team's home page is where people inside Micron look for these
@@ -358,6 +360,13 @@ jobs:
           # No --prefix: we never run "meson install", and GITHUB_WORKSPACE is a
           # backslashed Windows path inside the MSYS2 shell, which meson
           # rejects as a prefix.
+          #
+          # -Dlibarchive=enabled is required, not left at auto: under auto a
+          # static build only looks for a system libarchive, and with none
+          # installed it silently builds nvme.exe without archive support
+          # (the vendor plugins' log packages then fail). enabled makes
+          # meson.build build the minimal libarchive and zlib wraps, and
+          # fails the configure step if they cannot be built.
 
           # c_link_args/cpp_link_args apply to every target in the build,
           # subprojects included, which is the point: the link args
@@ -373,6 +382,7 @@ jobs:
           CC='${{ matrix.cc }}' meson setup .build-release \
             --buildtype=release \
             --default-library=static \
+            -Dlibarchive=enabled \
             "${EXTRA[@]}"
 
       - name: Compile
@@ -550,7 +560,7 @@ jobs:
           Built from the upstream release tag [\`${TAG}\`](https://github.com/linux-nvme/nvme-cli/releases/tag/${TAG}) at commit \`${SHORT_SHA}\`.
 
           ## Download
-          Pick the zip matching your CPU architecture. Each contains a self-contained \`nvme.exe\` -- json-c and libwinpthread are linked in, so no MSYS2 runtime DLLs are required.
+          Pick the zip matching your CPU architecture. Each contains a self-contained \`nvme.exe\` -- json-c, libarchive and libwinpthread are linked in, so no MSYS2 runtime DLLs are required.
 
           - **x64** — \`nvme-cli-${VERSION}-win64.zip\` (+ \`nvme-cli-${VERSION}-win64.zip.sha256\`)
           - **ARM64** — \`nvme-cli-${VERSION}-arm64.zip\` (+ \`nvme-cli-${VERSION}-arm64.zip.sha256\`)
