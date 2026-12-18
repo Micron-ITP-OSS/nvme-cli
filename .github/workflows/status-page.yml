@@ -51,12 +51,14 @@ jobs:
           api="repos/${GITHUB_REPOSITORY}/actions"
           # The latest run of a workflow of the default branch, scheduled
           # or started by hand, with its jobs: into the directory $2. Not a
-          # run of a pull request.
+          # run of a pull request, nor the failed run GitHub adds for a push
+          # with an invalid workflow file.
           latest() {
             local run
             run="$(gh run list -R "${GITHUB_REPOSITORY}" -w "$1" -b master \
-                -s completed -L 20 --json databaseId,displayTitle \
-                -q '[.[] | select(.displayTitle | contains("(PR #") | not)][0].databaseId // empty')"
+                -s completed -L 20 --json databaseId,displayTitle,event \
+                -q '[.[] | select(.event == "schedule" or .event == "workflow_dispatch")
+                         | select(.displayTitle | contains("(PR #") | not)][0].databaseId // empty')"
             [ -n "${run}" ] || return 0
             mkdir -p "$2"
             gh api "${api}/runs/${run}" > "$2/run.json" &&
@@ -68,6 +70,8 @@ jobs:
           if [ -n "${run}" ]; then
             gh run download "${run}" -R "${GITHUB_REPOSITORY}" \
                 -n clang-analyzer-report -D reports/analyzer || true
+            gh run download "${run}" -R "${GITHUB_REPOSITORY}" \
+                -n sanitizers-testlog -D reports/sanitizers || true
           fi
           run="$(latest nightly-tests.yml reports/nightly)"
           if [ -n "${run}" ]; then
@@ -143,7 +147,10 @@ jobs:
             python3 "${nightly}" night \
                 --run reports/analyzers/run.json \
                 --jobs reports/analyzers/jobs.json \
-                -o reports/analyzers.json &&
+                --section meson 'ASan and UBSan' \
+                    'tests with ASan and UBSan/Run the tests with ASan and UBSan' \
+                    reports/sanitizers/testlog-asanubsan.json \
+                --logs reports/logs -o reports/analyzers.json &&
                 records+=(--record reports/analyzers.json)
           fi
           # The CI image has the jinja2 of the page templates.

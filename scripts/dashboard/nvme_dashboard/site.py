@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,8 @@ from . import night
 
 KEEP_RUNS = 60
 MATRIX_NIGHTS = 30
+# A workflow without a run for so many days is gone, e.g. renamed.
+GONE_DAYS = 7
 PRIMARY = 'Nightly tests'
 TEMPLATES = Path(__file__).resolve().parent / 'templates'
 
@@ -102,6 +105,26 @@ def merge_history(
         if kept[w] <= keep:
             out.append(r)
     return out
+
+
+def drop_gone(
+    history: list[dict[str, Any]], primary: str = PRIMARY
+) -> list[dict[str, Any]]:
+    """Return the history without the workflows which no longer run: the
+    page would show their last result forever. The primary one stays."""
+    last: dict[str, date] = {}
+    for r in history:
+        try:
+            day = date.fromisoformat(_day(r))
+        except ValueError:
+            continue
+        w = str(r.get('workflow', ''))
+        last[w] = max(day, last.get(w, day))
+    if not last:
+        return history
+    oldest = max(last.values()) - timedelta(days=GONE_DAYS)
+    gone = {w for w, day in last.items() if day < oldest and w != primary}
+    return [r for r in history if str(r.get('workflow', '')) not in gone]
 
 
 def weburl(ref: Any) -> str:
@@ -254,8 +277,8 @@ def matrix_model(
     history: list[dict[str, Any]], primary: str = PRIMARY
 ) -> dict[str, Any]:
     """The last runs of the primary workflow, oldest first: their
-    outcome, that of each section, of the other workflows the same day,
-    and the tests which failed in one of them."""
+    outcome, that of each section, of the other workflows the same day
+    and of their sections, and the tests which failed in one of them."""
     runs = [r for r in history if r.get('workflow') == primary]
     nights = list(reversed(runs[:MATRIX_NIGHTS]))
     others: dict[str, dict[str, dict[str, Any]]] = {}
@@ -268,7 +291,12 @@ def matrix_model(
     lookup = []
     keys: set[tuple[str, str, str]] = set()
     for r in nights:
-        secs = {s['name']: s for s in r.get('sections', [])}
+        secs: dict[str, dict[str, Any]] = {}
+        same_day = [days.get(_day(r), {}) for days in others.values()]
+        for run in [r, *same_day]:
+            for s in run.get('sections', []):
+                url = s.get('url') or run.get('run_url', '')
+                secs.setdefault(s['name'], dict(s, url=url))
         lookup.append(secs)
         for name, sec in secs.items():
             if name not in names:
@@ -369,7 +397,7 @@ def page_model(
     primary: str = PRIMARY,
 ) -> dict[str, Any]:
     """Everything index.html shows, as plain data."""
-    history = [night.migrate(r) for r in history]
+    history = drop_gone([night.migrate(r) for r in history], primary)
     overview = overview_model(history, primary)
     return {
         'title': title,

@@ -268,6 +268,27 @@ class Model(unittest.TestCase):
         self.assertFalse(site.page_model(history)['ok'])
         self.assertTrue(site.page_model(history[2:])['ok'])
 
+    def test_gone(self) -> None:
+        history = [
+            record('t2', '2026-11-20 01:00:00'),
+            record('a', '2026-11-13 02:00:00', workflow='Nightly analyzers'),
+            record('g', '2026-11-12', workflow='gone', outcome='fail'),
+            record('t1', '2026-11-12'),
+        ]
+        m = site.page_model(history)
+        self.assertTrue(m['ok'])
+        self.assertEqual(
+            [w['workflow'] for w in m['overview']],
+            ['Nightly tests', 'Nightly analyzers'],
+        )
+        self.assertEqual(
+            [r['label'] for r in m['matrix']['rows']], ['Nightly analyzers']
+        )
+        # the primary workflow stays, however old
+        m = site.page_model(history, primary='gone')
+        self.assertFalse(m['ok'])
+        self.assertEqual(len(m['overview']), 3)
+
     def test_matrix(self) -> None:
         old = record(
             '1',
@@ -348,6 +369,37 @@ class Model(unittest.TestCase):
         self.assertEqual(
             m['tests'][0]['cells'][1]['run_url'], 'https://e.org/2'
         )
+
+    def test_matrix_other_sections(self) -> None:
+        bad = section(
+            'sanitizers',
+            outcome='fail',
+            tests=[{'test': 'mock / io', 'config': '', 'status': 'fail'}],
+        )
+        history = [
+            record('t3', '2026-11-03', section('test suite')),
+            record('a2', '2026-11-02', bad, workflow='Nightly analyzers'),
+            record('t2', '2026-11-02', section('test suite')),
+            record(
+                'a1',
+                '2026-11-01',
+                section('sanitizers'),
+                workflow='Nightly analyzers',
+            ),
+            record('t1', '2026-11-01', section('test suite')),
+        ]
+        m = site.matrix_model(history)
+        rows = {
+            r['label']: [c['status'] for c in r['cells']] for r in m['rows']
+        }
+        self.assertEqual(rows['test suite'], ['pass', 'pass', 'pass'])
+        self.assertEqual(rows['sanitizers'], ['pass', 'fail', 'none'])
+        (t,) = m['tests']
+        self.assertEqual((t['section'], t['test']), ('sanitizers', 'mock / io'))
+        self.assertEqual(
+            [c['status'] for c in t['cells']], ['pass', 'fail', 'none']
+        )
+        self.assertEqual(t['cells'][1]['run_url'], 'https://e.org/a2')
 
     def test_matrix_log(self) -> None:
         log = 'https://e.org/2/job/3#step:3:7'
