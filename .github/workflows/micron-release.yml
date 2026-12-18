@@ -98,8 +98,16 @@ jobs:
             # but only versioned ones: upstream also publishes a rolling
             # "nightly" release whose tag is moved on every build, which the
             # tag-sync job below (rightly) refuses to follow.
+            #
+            # 2.x maintenance releases (v2.17 on 2026-12-18) are skipped too:
+            # we only ship the 3.x line, and a 2.x tag's history adds
+            # .github/workflows/nvme-cli-2.x.yml, which GITHUB_TOKEN may not
+            # push without the workflows permission. The tag input is not
+            # filtered, but a 2.x tag given there hits the same push refusal.
             TAG="$(gh api 'repos/linux-nvme/nvme-cli/releases?per_page=30' \
-              --jq '[.[] | select(.draft == false and (.tag_name | test("^v[0-9]")))]
+              --jq '[.[] | select(.draft == false
+                                  and (.tag_name | test("^v[0-9]"))
+                                  and (.tag_name | test("^v2\\.") | not))]
                     | sort_by(.published_at) | reverse | .[0].tag_name')"
             echo "Newest upstream release: ${TAG}"
           fi
