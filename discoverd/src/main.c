@@ -28,6 +28,7 @@
 #include <daemon-util/signals.h>
 #include <shared/array-util.h>
 #include <shared/cleanup-util.h>
+#include <shared/sig-util.h>
 #include <shared/string-util.h>
 #include <shared/time-util.h>
 #include <nvme/config.h>
@@ -45,6 +46,7 @@
 #include "dlp.h"
 #include "events.h"
 #include "fc.h"
+#include "git-version.h"
 #include "mdns.h"
 #include "state.h"
 #include "sysfs.h"
@@ -2065,6 +2067,8 @@ int main(int argc, char **argv)
 	__cleanup_set_options struct set_options so = { };
 	bool debug = false;
 	int r, c;
+
+	shr_install_crash_handler("nvme-discoverd", git_version());
 
 	while ((c = getopt_long(argc, argv, "c:dh", long_opts, NULL)) != -1) {
 		switch (c) {

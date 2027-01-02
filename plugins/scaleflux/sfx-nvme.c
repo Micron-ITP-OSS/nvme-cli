@@ -46,6 +46,72 @@
 #define MYRTLE_MAJOR_IDX        4
 #define MYRTLE_MINOR_IDX        1
 
+/* the vendor logs are little endian, convert them in place */
+static void sfx_le16_buf_to_cpu(void *buf, size_t count)
+{
+	unsigned char *p = buf;
+	__le16 le;
+	__u16 v;
+
+	for (; count; count--, p += sizeof(v)) {
+		memcpy(&le, p, sizeof(le));
+		v = le16_to_cpu(le);
+		memcpy(p, &v, sizeof(v));
+	}
+}
+
+static void sfx_le32_buf_to_cpu(void *buf, size_t count)
+{
+	unsigned char *p = buf;
+	__le32 le;
+	__u32 v;
+
+	for (; count; count--, p += sizeof(v)) {
+		memcpy(&le, p, sizeof(le));
+		v = le32_to_cpu(le);
+		memcpy(p, &v, sizeof(v));
+	}
+}
+
+static void sfx_le64_buf_to_cpu(void *buf, size_t count)
+{
+	unsigned char *p = buf;
+	__le64 le;
+	__u64 v;
+
+	for (; count; count--, p += sizeof(v)) {
+		memcpy(&le, p, sizeof(le));
+		v = le64_to_cpu(le);
+		memcpy(p, &v, sizeof(v));
+	}
+}
+
+static void sfx_freespace_to_cpu(struct sfx_freespace_ctx *ctx)
+{
+	sfx_le64_buf_to_cpu(ctx, sizeof(*ctx) / sizeof(__u64));
+}
+
+static void sfx_ext_health_to_cpu(struct extended_health_info_myrtle *h)
+{
+	unsigned char *p = (unsigned char *)h;
+
+	sfx_le32_buf_to_cpu(p, offsetof(struct extended_health_info_myrtle, opn) / 4);
+	p += offsetof(struct extended_health_info_myrtle, total_physical_capability);
+	sfx_le64_buf_to_cpu(p, 2);
+	p += 2 * sizeof(__u64);
+	sfx_le32_buf_to_cpu(p, 5);
+	p += 5 * sizeof(__u32);
+	sfx_le64_buf_to_cpu(p, 1);
+	p += sizeof(__u64);
+	sfx_le32_buf_to_cpu(p, 1);
+	p += sizeof(__u32);
+	sfx_le64_buf_to_cpu(p, 1);
+	p += sizeof(__u64);
+	sfx_le32_buf_to_cpu(p, 2);
+	p += 2 * sizeof(__u32);
+	sfx_le64_buf_to_cpu(p, 1);
+}
+
 
 
 int nvme_query_cap(struct libnvme_transport_handle *hdl, __u32 nsid, __u32 data_len, void *data)
@@ -159,7 +225,7 @@ static void show_sfx_smart_log_jsn(struct nvme_additional_smart_log *smart,
 	json_object_add_value_int(entry_stats, "normalized", smart->thermal_throttle_status.norm);
 	multi = json_create_object();
 	json_object_add_value_int(multi, "pct", smart->thermal_throttle_status.thermal_throttle.pct);
-	json_object_add_value_int(multi, "cnt", smart->thermal_throttle_status.thermal_throttle.count);
+	json_object_add_value_int(multi, "cnt", le32_to_cpu((__le32)smart->thermal_throttle_status.thermal_throttle.count));
 	json_object_add_value_object(entry_stats, "raw", multi);
 	json_object_add_value_object(dev_stats, "thermal_throttle_status", entry_stats);
 
@@ -278,7 +344,7 @@ static void show_sfx_smart_log(struct nvme_additional_smart_log *smart,
 	printf("thermal_throttle_status         : %3d%%       %u%%, cnt: %u\n",
 			smart->thermal_throttle_status.norm,
 			smart->thermal_throttle_status.thermal_throttle.pct,
-			smart->thermal_throttle_status.thermal_throttle.count);
+			le32_to_cpu((__le32)smart->thermal_throttle_status.thermal_throttle.count));
 	printf("retry_buffer_overflow_count     : %3d%%       %"PRIu64"\n",
 			smart->retry_buffer_overflow_cnt.norm,
 			int48_to_long(smart->retry_buffer_overflow_cnt.raw));
@@ -514,6 +580,7 @@ static int get_lat_stats_log(int argc, char **argv, struct command *acmd, struct
 		bool raw_binary;
 		bool write;
 	};
+	__u16 maj, min;
 	int err;
 
 	struct config cfg = {
@@ -532,19 +599,36 @@ static int get_lat_stats_log(int argc, char **argv, struct command *acmd, struct
 	err = nvme_get_log_simple(hdl, cfg.write ? 0xc3 : 0xc1,
 				  (void *)&stats, sizeof(stats));
 	if (!err) {
-		if ((stats.ver.maj == VANDA_MAJOR_IDX) && (stats.ver.min == VANDA_MINOR_IDX)) {
+		maj = le16_to_cpu((__le16)stats.ver.maj);
+		min = le16_to_cpu((__le16)stats.ver.min);
+		if (!cfg.raw_binary) {
+			sfx_le16_buf_to_cpu(&stats, 2);
+			if (maj == MYRTLE_MAJOR_IDX && min == MYRTLE_MINOR_IDX) {
+				sfx_le32_buf_to_cpu(&stats.myrtle.bucket_1,
+					(offsetof(struct sfx_lat_stats_myrtle, average) -
+					 offsetof(struct sfx_lat_stats_myrtle, bucket_1)) / 4);
+				sfx_le64_buf_to_cpu((unsigned char *)&stats.myrtle +
+					offsetof(struct sfx_lat_stats_myrtle, average), 1);
+			} else {
+				sfx_le32_buf_to_cpu(&stats.vanda.bucket_1,
+					(sizeof(stats.vanda) -
+					 offsetof(struct sfx_lat_stats_vanda, bucket_1)) / 4);
+			}
+		}
+		if ((maj == VANDA_MAJOR_IDX) && (min == VANDA_MINOR_IDX)) {
 			if (!cfg.raw_binary)
 				show_lat_stats_vanda(&stats.vanda, cfg.write);
 			else
 				d_raw((unsigned char *)&stats.vanda, sizeof(struct sfx_lat_stats_vanda));
-		} else if ((stats.ver.maj == MYRTLE_MAJOR_IDX) && (stats.ver.min == MYRTLE_MINOR_IDX)) {
+		} else if ((maj == MYRTLE_MAJOR_IDX) && (min == MYRTLE_MINOR_IDX)) {
 			if (!cfg.raw_binary)
 				show_lat_stats_myrtle(&stats.myrtle, cfg.write);
 			else
 				d_raw((unsigned char *)&stats.myrtle, sizeof(struct sfx_lat_stats_myrtle));
 		} else {
 			nvme_show_error("ScaleFlux IO %s Command Latency Statistics Invalid Version Maj %d Min %d",
-				    cfg.write ? "Write" : "Read", stats.ver.maj, stats.ver.min);
+				    cfg.write ? "Write" : "Read", maj, min);
+			err = -EINVAL;
 		}
 	} else if (err > 0) {
 		nvme_show_status(err);
@@ -611,11 +695,12 @@ static void bd_table_show(unsigned char *bd_table, __u64 table_size)
 	if (!bd_table || table_size < 5 * sizeof(__u32))
 		return;
 
-	mf_bb_count = *((__u32 *)bd_table);
-	grown_bb_count = *((__u32 *)(bd_table + sizeof(__u32)));
-	total_bb_count = *((__u32 *)(bd_table + 2 * sizeof(__u32)));
-	remap_mfbb_count = *((__u32 *)(bd_table + 3 * sizeof(__u32)));
-	remap_gbb_count = *((__u32 *)(bd_table + 4 * sizeof(__u32)));
+	sfx_le32_buf_to_cpu(bd_table, 5);
+	memcpy(&mf_bb_count, bd_table, sizeof(__u32));
+	memcpy(&grown_bb_count, bd_table + sizeof(__u32), sizeof(__u32));
+	memcpy(&total_bb_count, bd_table + 2 * sizeof(__u32), sizeof(__u32));
+	memcpy(&remap_mfbb_count, bd_table + 3 * sizeof(__u32), sizeof(__u32));
+	memcpy(&remap_gbb_count, bd_table + 4 * sizeof(__u32), sizeof(__u32));
 	bb_elem = bd_table + 5 * sizeof(__u32);
 	elem_end = bd_table + table_size - (table_size - 5 * sizeof(__u32)) %
 		   sizeof(elem);
@@ -632,7 +717,7 @@ static void bd_table_show(unsigned char *bd_table, __u64 table_size)
 	while (bb_elem < elem_end && i < remap_mfbb_count) {
 		memcpy(&elem, bb_elem, sizeof(elem));
 		bb_elem += sizeof(elem);
-		printf(" 0x%"PRIx64"", (uint64_t)elem);
+		printf(" 0x%"PRIx64"", (uint64_t)le64_to_cpu((__le64)elem));
 		i++;
 	}
 	printf(" ]\n");
@@ -642,7 +727,7 @@ static void bd_table_show(unsigned char *bd_table, __u64 table_size)
 	while (bb_elem < elem_end && i < remap_gbb_count) {
 		memcpy(&elem, bb_elem, sizeof(elem));
 		bb_elem += sizeof(elem);
-		printf(" 0x%"PRIx64"", (uint64_t)elem);
+		printf(" 0x%"PRIx64"", (uint64_t)le64_to_cpu((__le64)elem));
 		i++;
 	}
 	printf(" ]\n");
@@ -691,7 +776,7 @@ static int sfx_get_bad_block(int argc, char **argv, struct command *acmd, struct
 	}
 
 	free(data_buf);
-	return 0;
+	return err;
 }
 
 static void show_cap_info(struct sfx_freespace_ctx *ctx)
@@ -738,9 +823,10 @@ static int query_cap_info(int argc, char **argv, struct command *acmd, struct pl
 		nvme_show_err(err, "sfx-query-cap");
 
 	if (!err) {
-		if (!cfg.raw_binary)
+		if (!cfg.raw_binary) {
+			sfx_freespace_to_cpu(&sfctx);
 			show_cap_info(&sfctx);
-		else
+		} else
 			d_raw((unsigned char *)&sfctx, sizeof(sfctx));
 	}
 	return err;
@@ -754,9 +840,13 @@ static int change_sanity_check(struct libnvme_transport_handle *hdl, __u64 trg_i
 	__u64 cur_in_4k = 0;
 	__u64 provisioned_cap_4k = 0;
 	int extend = 0;
+	int err;
 
-	if (nvme_query_cap(hdl, NVME_NSID_ALL, sizeof(freespace_ctx), &freespace_ctx))
-		return -1;
+	err = nvme_query_cap(hdl, NVME_NSID_ALL, sizeof(freespace_ctx),
+			     &freespace_ctx);
+	if (err)
+		return err;
+	sfx_freespace_to_cpu(&freespace_ctx);
 
 	/*
 	 * capacity illegal check
@@ -773,11 +863,11 @@ static int change_sanity_check(struct libnvme_transport_handle *hdl, __u64 trg_i
 		else
 			nvme_show_error(
 				"WARNING: The target capacity is larger than 4.0 x provisioned capacity!");
-		return -1;
+		return -EINVAL;
 	}
 	if (trg_in_4k > ((__u64)provisioned_cap_4k*4)) {
 		nvme_show_error("WARNING: the target capacity is too large");
-		return -1;
+		return -EINVAL;
 	}
 
 	/*
@@ -787,8 +877,9 @@ static int change_sanity_check(struct libnvme_transport_handle *hdl, __u64 trg_i
 	extend = (cur_in_4k <= trg_in_4k);
 	if (extend) {
 		if (sysinfo(&s_info) < 0) {
+			err = -errno;
 			nvme_show_error("change-cap query mem info fail");
-			return -1;
+			return err;
 		}
 		mem_need = (trg_in_4k - cur_in_4k) * 8;
 		if (s_info.freeram <= 10 || mem_need > s_info.freeram) {
@@ -796,7 +887,7 @@ static int change_sanity_check(struct libnvme_transport_handle *hdl, __u64 trg_i
 			    "WARNING: Free memory is not enough! Please drop cache or extend more memory and retry\n"
 			    "WARNING: Memory needed is %"PRIu64", free memory is %"PRIu64"\n",
 			    (uint64_t)mem_need, (uint64_t)s_info.freeram);
-			return -1;
+			return -ENOMEM;
 		}
 	}
 	*shrink = !extend;
@@ -871,7 +962,8 @@ static int change_cap(int argc, char **argv, struct command *acmd, struct plugin
 	printf("%dG %"PRIu64"B %"PRIu64" 4K\n",
 		cfg.capacity_in_gb, (uint64_t)cfg.cap_in_byte, (uint64_t)cap_in_4k);
 
-	if (change_sanity_check(hdl, cap_in_4k, &shrink)) {
+	err = change_sanity_check(hdl, cap_in_4k, &shrink);
+	if (err) {
 		nvme_show_error("ScaleFlux change-capacity: fail");
 		return err;
 	}
@@ -1057,6 +1149,8 @@ static int nvme_parse_evtlog(void *pevent_log_info, __u32 log_len, char *output)
 	__u32 offset = 0;
 	__u32 length = log_len;
 	__u16 fw_core;
+	__u16 code;
+	__u16 assert_id;
 	__u64 fw_time;
 	__u8  code_level;
 	__u8  code_type;
@@ -1118,17 +1212,20 @@ static int nvme_parse_evtlog(void *pevent_log_info, __u32 log_len, char *output)
 	while (length > 0) {
 		info = (struct sfx_nvme_evtlog_info *)(pevent_log_info + offset);
 
-		if ((info->magic1 == 0x474F4C545645) &&
-		    (info->magic2 == 0x38B0B3ABA9BA)) {
+		if (length >= sizeof(*info) &&
+		    (le64_to_cpu((__le64)info->magic1) == 0x474F4C545645) &&
+		    (le64_to_cpu((__le64)info->magic2) == 0x38B0B3ABA9BA)) {
 
 			memset(str_buffer, 0, 512);
 			str_pos = 0;
 
-			fw_core = info->time_stamp[3];
+			fw_core = le16_to_cpu((__le16)info->time_stamp[3]);
 			snprintf(str_buffer + str_pos, 16, "[%d-", fw_core);
 			str_pos = strlen(str_buffer);
 
-			fw_time = ((__u64)info->time_stamp[2] << 32) + ((__u64)info->time_stamp[1] << 16) + (__u64)info->time_stamp[0];
+			fw_time = ((__u64)le16_to_cpu((__le16)info->time_stamp[2]) << 32) +
+				  ((__u64)le16_to_cpu((__le16)info->time_stamp[1]) << 16) +
+				  (__u64)le16_to_cpu((__le16)info->time_stamp[0]);
 			shr_format_ts(fw_time, str_buffer + str_pos);
 			str_pos = strlen(str_buffer);
 
@@ -1137,12 +1234,15 @@ static int nvme_parse_evtlog(void *pevent_log_info, __u32 log_len, char *output)
 			str_pos = strlen(str_buffer);
 
 			snprintf(str_buffer + str_pos, 128,
-				 "  > fw_version:         %s\n  > bl2_version:        %s\n",
-				 info->fw_ver, info->bl2_ver);
+				 "  > fw_version:         %.*s\n  > bl2_version:        %.*s\n",
+				 (int)sizeof(info->fw_ver), info->fw_ver,
+				 (int)sizeof(info->bl2_ver), info->bl2_ver);
 			str_pos = strlen(str_buffer);
 
-			code_level = (info->code & 0x100) >> 8;
-			code_type  = (info->code % 0x100);
+			code = le16_to_cpu((__le16)info->code);
+			assert_id = le16_to_cpu((__le16)info->assert_id);
+			code_level = (code & 0x100) >> 8;
+			code_type  = (code % 0x100);
 			if (code_level == sfx_evtlog_level_warning && code_type >= ARRAY_SIZE(sfx_evtlog_warning))
 				code_type = 0;
 			if (code_level == sfx_evtlog_level_error && code_type >= ARRAY_SIZE(sfx_evtlog_error))
@@ -1152,10 +1252,10 @@ static int nvme_parse_evtlog(void *pevent_log_info, __u32 log_len, char *output)
 					 "  > error_str:          [WARNING][%s]\n\n",
 					 sfx_evtlog_warning[code_type]);
 			} else {
-				if (info->assert_id)
+				if (assert_id)
 					snprintf(str_buffer + str_pos, 128,
 						 "  > error_str:          [ERROR][%s]\n  > assert_id:          %d\n\n",
-						 sfx_evtlog_error[code_type], info->assert_id);
+						 sfx_evtlog_error[code_type], assert_id);
 				else
 					snprintf(str_buffer + str_pos, 128,
 						 "  > error_str:          [ERROR][%s]\n\n",
@@ -1283,6 +1383,7 @@ static int nvme_dump_evtlog(struct libnvme_transport_handle *hdl, __u32 namespac
 
 		if (fwrite(log, 1, len, fd) != len) {
 			nvme_show_error("Failed to write evtlog to file");
+			err = -EIO;
 			goto close_fd;
 		}
 
@@ -1311,6 +1412,7 @@ static int nvme_dump_evtlog(struct libnvme_transport_handle *hdl, __u32 namespac
 		}
 		if (fread(pevent_log_info, 1, log_len, fd) != log_len) {
 			nvme_show_error("Failed to read evtlog to buffer");
+			err = -EIO;
 			goto close_fd;
 		}
 
@@ -1406,8 +1508,8 @@ static int nvme_expand_cap(struct libnvme_transport_handle *hdl, __u32 namespace
 	int err = 0;
 
 	struct sfx_expand_cap_info {
-		__u64 namespace_size;
-		__u64 namespace_cap;
+		__le64 namespace_size;
+		__le64 namespace_cap;
 		__u8  reserve[10];
 		__u8  lbaf;
 		__u8  reserve1[5];
@@ -1437,8 +1539,8 @@ static int nvme_expand_cap(struct libnvme_transport_handle *hdl, __u32 namespace
 	}
 
 	struct sfx_expand_cap_info info = {
-		.namespace_size = namespace_size,
-		.namespace_cap  = namespace_cap,
+		.namespace_size = cpu_to_le64(namespace_size),
+		.namespace_cap  = cpu_to_le64(namespace_cap),
 		.lbaf = lbaf,
 	};
 
@@ -1512,7 +1614,11 @@ static int sfx_expand_cap(int argc, char **argv, struct command *acmd, struct pl
 			nvme_show_error("namespace_id or namespace device required");
 			return -EINVAL;
 		} else {
-			cfg.namespace_id = atoi(&libnvme_transport_handle_get_name(hdl)[strlen(libnvme_transport_handle_get_name(hdl)) - 1]);
+			err = libnvme_get_nsid(hdl, &cfg.namespace_id);
+			if (err) {
+				nvme_show_err(err, "get-namespace-id");
+				return err;
+			}
 		}
 	}
 
@@ -1552,9 +1658,8 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 	__u32 nsid;
 	unsigned int pcie_correctable, pcie_fatal, pcie_nonfatal;
 	unsigned long long capacity = 0;
-	bool capacity_valid = false;
 	bool pcie_cor_valid, pcie_fatal_valid, pcie_nonfatal_valid;
-	int err, fd, len, sector_size;
+	int err, fd, len, sector_size = 0;
 	char pci_vid[7], pci_did[7], pci_ssvid[7], link_speed[20], link_width[5], link_string[40];
 	char path[512], numa_node[5], vendor[10], form_factor[15], temperature[10], io_speed[15];
 	char chr_dev[32], serial_number[21], model_number[41];
@@ -1593,14 +1698,13 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 			sector_size =
 				nvme_lbaf_data_size(id_ns.lbaf[lbaf_index].ds);
 			capacity = le64_to_cpu(id_ns.nsze) * sector_size;
-			capacity_valid = sector_size != 0;
 		}
 	}
 
-	if (capacity_valid && sector_size == 512)
-		capacity = IDEMA_CAP2GB(capacity/sector_size);
-	else if (capacity_valid &&  sector_size == 4096)
-		capacity = IDEMA_CAP2GB_LDS(capacity/sector_size);
+	if (sector_size == 512)
+		capacity = IDEMA_CAP2GB(capacity / sector_size);
+	else if (sector_size == 4096)
+		capacity = IDEMA_CAP2GB_LDS(capacity / sector_size);
 	else
 		capacity = capacity / (1000 * 1000 * 1000); //B --> GB
 
@@ -1848,6 +1952,8 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 		return err;
 	}
 
+	sfx_ext_health_to_cpu(&sfx_smart);
+
 	//Make sure the OPN can be printed safely
 	sfx_smart.opn[10] = '\0';
 
@@ -1883,6 +1989,7 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 		nvme_show_err(err, "Could not query freespace information (0xD6)");
 		return err;
 	}
+	sfx_freespace_to_cpu(&sfx_freespace);
 
 	//Parse IO Speed information
 	memset(&io_speed, 0, 15);
@@ -1956,7 +2063,7 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 			json_object_add_value_int(dev_stats, "Current Formatted Capacity [GB]", sfx_smart.cur_formatted_capability);
 			json_object_add_value_int(dev_stats, "Max Formatted Capacity [GB]", sfx_smart.max_formatted_capability);
 			json_object_add_value_int(dev_stats, "Extendible Capacity LBA count", sfx_smart.extendible_cap_lbacount);
-		} else if (capacity_valid)
+		} else if (sector_size)
 			json_object_add_value_int(dev_stats, "Formatted  Capacity [GB]",	capacity);
 
 		json_object_add_value_int(dev_stats, "Provisioned Capacity [GB]",	IDEMA_CAP2GB(sfx_smart.total_physical_capability));
@@ -2021,8 +2128,8 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 		printf("%-35s%s\n",		"Host Data Written:",				uint128_t_to_si_string(le128_to_cpu( \
 																	smart_log.data_units_written), 1000 * 512));
 																	write_amp = int48_to_long(additional_smart_log.nand_bytes_written.raw)/(1.0 * int48_to_long(additional_smart_log.host_bytes_written.raw));
-		printf("%-35s%i\n",		"Correctable Error Cnt:",		sfx_smart.pcie_rx_correct_errs);
-		printf("%-35s%i\n",		"Uncorrectable Error Cnt:",		sfx_smart.pcie_rx_uncorrect_errs);
+		printf("%-35s%u\n",		"Correctable Error Cnt:",		sfx_smart.pcie_rx_correct_errs);
+		printf("%-35s%u\n",		"Uncorrectable Error Cnt:",		sfx_smart.pcie_rx_uncorrect_errs);
 		printf("%-35s%s\n",		"PCIe Link Status:",			link_string);
 		printf("%-35s%s\n",		"PCIe Device Status:",			pcie_status);
 		if (sfx_smart.friendly_changecap_support) {
@@ -2032,7 +2139,7 @@ static int sfx_status(int argc, char **argv, struct command *acmd, struct plugin
 			       (uint64_t)sfx_smart.max_formatted_capability);
 			printf("%-35s%"PRIu64"\n", "Extendible Capacity LBA count:",
 			       (uint64_t)sfx_smart.extendible_cap_lbacount);
-		} else if (capacity_valid) {
+		} else if (sector_size) {
 			printf("%-35s%"PRIu64" GB\n", "Formatted  Capacity:", (uint64_t)capacity);
 		}
 		printf("%-35s%"PRIu64" GB\n", "Provisioned Capacity:",

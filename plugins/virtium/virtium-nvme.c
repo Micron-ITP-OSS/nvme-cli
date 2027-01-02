@@ -125,7 +125,7 @@ static void vt_convert_smart_data_to_human_readable_format(
 			    capacity / 1000000000);
 	shr_snprintf_append(text, size, &len, "Critical_Warning;%u;",
 			    log->critical_warning);
-	shr_snprintf_append(text, size, &len, "Temperature;%u;", temperature);
+	shr_snprintf_append(text, size, &len, "Temperature;%d;", temperature);
 	shr_snprintf_append(text, size, &len, "Available_Spare;%u;",
 			    log->avail_spare);
 	shr_snprintf_append(text, size, &len, "Available_Spare_Threshold;%u;",
@@ -855,7 +855,8 @@ static void vt_parse_detail_identify(const struct nvme_id_ctrl *ctrl)
 	shr_bin_to_hex(s, sizeof(s), &buf[312], 4,
 		       SHR_HEX_UPPER | SHR_HEX_REVERSE);
 	printf("        \"Value\":\"%sh\",\n", s);
-	printf("        \"Number of RPMB Units\":\"%u\",\n", (temp & 0x00000003));
+	printf("        \"Number of RPMB Units\":\"%u\",\n",
+	       temp & NVME_CTRL_RPMBS_NR_UNITS);
 	snprintf(s, sizeof(s),
 		 NVME_CTRL_RPMBS_AUTHM(temp) ? "Reserved" : "HMAC SHA-256");
 	printf("        \"Authentication Method\":\"%u: %s\",\n",
@@ -1077,6 +1078,7 @@ static int vt_save_smart_to_vtview_log(int argc, char **argv,
 		ret = vt_add_entry_to_log(hdl, nvme_args.device, &cfg);
 		if (ret) {
 			nvme_show_error("Cannot update driver log");
+			err = ret;
 			break;
 		}
 

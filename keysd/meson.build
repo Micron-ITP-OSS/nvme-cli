@@ -21,6 +21,7 @@ nvme_keysd = executable(
     keysd_sources,
     include_directories: keysd_inc,
     dependencies: [
+        config_dep,
         ccan_dep,
         daemon_util_dep,
         keyutils_dep,
@@ -28,6 +29,7 @@ nvme_keysd = executable(
         libsystemd_dep,
         shared_dep,
     ],
+    export_dynamic: have_backtrace,
     install: true,
     install_dir: sbindir,
     install_tag: 'nvme-keysd',
@@ -46,6 +48,7 @@ if want_kmip
         ),
         include_directories: keysd_inc,
         dependencies: [
+            config_dep,
             ccan_dep,
             daemon_util_dep,
             libnvme_dep,
@@ -53,6 +56,7 @@ if want_kmip
             openssl_dep,
             shared_dep,
         ],
+        export_dynamic: have_backtrace,
         install: true,
         install_dir: sbindir,
         install_tag: 'nvme-keysd',

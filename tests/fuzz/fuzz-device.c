@@ -205,7 +205,8 @@ static const struct {
 	{ { "dera", "smart-log-add" } },
 	{ { "huawei", "id-ctrl" } },
 	{ { "shannon", "smart-log-add" } },
-	{ { "ssstc", "smart-log-add" } },
+	{ { "ssstc", "smart-log-add" }, "--namespace-id",
+	  .opts = { {}, { "--json" }, { "--raw-binary" } } },
 	{ { "toshiba", "vs-smart-add-log" } },
 	{ { "transcend", "healthvalue" } },
 	{ { "virtium", "show-identify" } },
@@ -475,6 +476,22 @@ static const struct {
 	  .opts = { {}, { "--no-uuid" } } },
 	/* without --output-file, migration-recv decodes what it reads */
 	{ { "lm", "migration-recv", "--sel=0" }, "--numd" },
+	{ { "shannon", "id-ctrl" } },
+	{ { "shannon", "get-additional-feature", "--data-len=4096" },
+	  "--feature-id", .opts = { {}, { "--raw-binary" } } },
+	/* without --output-file, vs-internal-log dumps what it reads */
+	{ { "toshiba", "vs-internal-log" }, .opts = { {}, { "--prev-log" } } },
+	{ { "toshiba", "clear-pcie-correctable-errors" } },
+	/*
+	 * Up to telemetry data area 3, sized by its 16-bit last block, in
+	 * reads of 8 blocks: the first one which fails, at the latest once
+	 * the data limit of the mock is reached, ends the dump.
+	 */
+	{ { "seagate", "get-host-tele" }, "--log_specific",
+	  .opts = { {}, { "--raw-binary" } } },
+	{ { "seagate", "get-ctrl-tele" },
+	  .opts = { {}, { "--raw-binary" } } },
+	{ { "seagate", "vs-internal-log", "--dump-file=/dev/null" } },
 };
 
 #define NR_COMMANDS ARRAY_SIZE(commands)

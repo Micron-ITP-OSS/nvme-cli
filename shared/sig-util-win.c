@@ -27,3 +27,17 @@ int shr_install_sigwinch_handler(void)
 {
 	return -ENOTSUP;
 }
+
+const char *shr_crash_set_command(const char *command)
+{
+	return NULL;
+}
+
+void shr_crash_set_fd(int fd)
+{
+}
+
+int shr_install_crash_handler(const char *program, const char *version)
+{
+	return -ENOTSUP;
+}

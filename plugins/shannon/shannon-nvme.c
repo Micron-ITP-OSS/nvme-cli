@@ -16,6 +16,7 @@
 #include "nvme-cmds.h"
 #include "nvme-print.h"
 #include "plugin.h"
+#include "plugins/cmds-feat/feat-print.h"
 #include "plugins/cmds-id/id.h"
 
 enum {
@@ -50,7 +51,7 @@ struct nvme_shannon_smart_log_item {
 		} wear_level;
 		struct thermal_throttle {
 			__u8	st;
-			__u32	count;
+			__le32	count;
 		} thermal_throttle;
 	};
 	__u8			_resv;
@@ -97,7 +98,7 @@ static void show_shannon_smart_log(struct nvme_shannon_smart_log *smart,
 	printf("thermal_throttle_status         : %3d%%       CurTTSta: %u%%, TTCnt: %u\n",
 	       smart->items[THERMAL_THROTTLE].norm,
 	       smart->items[THERMAL_THROTTLE].thermal_throttle.st,
-	       smart->items[THERMAL_THROTTLE].thermal_throttle.count);
+	       le32_to_cpu(smart->items[THERMAL_THROTTLE].thermal_throttle.count));
 	printf("retry_buffer_overflow_count     : %3d%%       %"PRIu64"\n",
 	       smart->items[RETRY_BUFFER_OVERFLOW].norm,
 	       int48_to_long(smart->items[RETRY_BUFFER_OVERFLOW].item_val));
@@ -111,7 +112,7 @@ static void show_shannon_smart_log(struct nvme_shannon_smart_log *smart,
 	       smart->items[HOST_WRITE].norm,
 	       int48_to_long(smart->items[HOST_WRITE].item_val));
 	printf("sram_error_count        : %3d%%       %"PRIu64"\n",
-	       smart->items[RETRY_BUFFER_OVERFLOW].norm,
+	       smart->items[SRAM_ERROR_CNT].norm,
 	       int48_to_long(smart->items[SRAM_ERROR_CNT].item_val));
 }
 
@@ -236,8 +237,13 @@ static int get_additional_feature(int argc, char **argv, struct command *acmd, s
 
 	err = nvme_get_features(hdl, cfg.namespace_id, cfg.feature_id, cfg.sel,
 			cfg.cdw11, 0, buf, cfg.data_len, &result);
-	if (err > 0)
-		nvme_show_status(err);
+	if (err) {
+		nvme_show_err(err, "get-additional-feature");
+		return err;
+	}
+
+	nvme_show_feature(cfg.feature_id, cfg.sel, result, buf, cfg.data_len,
+			  cfg.raw_binary ? BINARY : NORMAL);
 
 	return err;
 }

@@ -436,6 +436,10 @@ if python3.found()
         subdir('sandisk')
     endif
 
+    if 'scaleflux' in selected_plugins
+        subdir('scaleflux')
+    endif
+
     if 'samsung' in selected_plugins
         subdir('samsung')
     endif
@@ -444,8 +448,16 @@ if python3.found()
         subdir('seagate')
     endif
 
+    if 'shannon' in selected_plugins
+        subdir('shannon')
+    endif
+
     if 'transcend' in selected_plugins
         subdir('transcend')
+    endif
+
+    if 'toshiba' in selected_plugins
+        subdir('toshiba')
     endif
 
     if 'solidigm' in selected_plugins
@@ -472,11 +484,23 @@ if python3.found()
         subdir('inspur')
     endif
 
+    if 'innogrit' in selected_plugins
+        subdir('innogrit')
+    endif
+
     if 'memblaze' in selected_plugins
         subdir('memblaze')
     endif
 
     if 'ymtc' in selected_plugins
         subdir('ymtc')
+    endif
+
+    if 'virtium' in selected_plugins
+        subdir('virtium')
+    endif
+
+    if 'ssstc' in selected_plugins
+        subdir('ssstc')
     endif
 endif

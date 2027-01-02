@@ -207,6 +207,12 @@ else
     )
 endif
 
+build_origin = get_option('vendor')
+if build_origin == ''
+    build_origin = git_describe.length() > 0 ? 'git checkout' : 'release tarball'
+endif
+conf.set_quoted('NVME_BUILD_ORIGIN', build_origin)
+
 conf.set('SYSCONFDIR', '"@0@"'.format(sysconfdir))
 conf.set('VENDOR_USR_DIR', '"@0@"'.format(vendorusrdir))
 conf.set('RUNDIR', '"@0@"'.format(rundir))
@@ -652,6 +658,32 @@ conf.set10(
     description: 'Is sigaction available',
 )
 
+execinfo_dep = dependency('', required: false)
+have_backtrace = false
+# A sanitizer prints a report of its own
+if host_system != 'windows' and get_option('b_sanitize') == 'none'
+    have_backtrace = cc.has_function(
+        'backtrace',
+        prefix: '#include <execinfo.h>',
+    )
+    if not have_backtrace
+        execinfo_dep = cc.find_library('execinfo', required: false)
+        have_backtrace = execinfo_dep.found() and cc.has_function(
+            'backtrace',
+            prefix: '#include <execinfo.h>',
+            dependencies: execinfo_dep,
+        )
+        if not have_backtrace
+            execinfo_dep = dependency('', required: false)
+        endif
+    endif
+endif
+conf.set10(
+    'NVME_HAVE_BACKTRACE',
+    have_backtrace,
+    description: 'Is backtrace() available for crash stack traces',
+)
+
 conf.set10(
     'HAVE_STORAGE_REINITIALIZE_MEDIA',
     host_system == 'windows' and cc.compiles(
@@ -870,7 +902,7 @@ if want_nvme
         dependencies: link_deps,
         link_args: link_args_list,
         link_whole: nvme_link_whole,
-        export_dynamic: want_plugin_modules,
+        export_dynamic: want_plugin_modules or have_backtrace,
         install: true,
         install_dir: sbindir,
     )
@@ -1141,6 +1173,7 @@ c_args = get_option('c_args')
 c_link_args = get_option('c_link_args')
 conf_dict = {
     'git version':      git_describe.length() > 0 ? 'git describe at build time' : git_version,
+    'build origin':     build_origin,
     'CFLAGS':           c_args.length() > 0 ? ' '.join(c_args) : '(none)',
     'LDFLAGS':          c_link_args.length() > 0 ? ' '.join(c_link_args) : '(none)',
 }
